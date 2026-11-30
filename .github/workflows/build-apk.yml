@@ -1,0 +1,82 @@
+name: Build APK Kas Blok D1
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build & Publish APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Accept Android SDK licenses
+        run: |
+          mkdir -p "$ANDROID_HOME/licenses"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Restore project signing keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Build Kas Blok D1 APK
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Prepare release APK
+        run: |
+          mkdir -p release-assets
+          cp app/build/outputs/apk/debug/app-debug.apk release-assets/Kas-Blok-D1.apk
+          ls -lh release-assets/Kas-Blok-D1.apk
+
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: v1.0.${{ github.run_number }}
+        run: |
+          sed 's/^          //' << 'EOF' > release-assets/notes.md
+          ### Aplikasi Android Kas Blok D1 (Build #${{ github.run_number }})
+
+          **Cara Mengunduh & Memasang di HP Warga:**
+          1. Ketuk file **Kas-Blok-D1.apk** di bagian *Assets* di bawah untuk mengunduh langsung ke HP.
+          2. Buka file `.apk` yang sudah terunduh (atau bagikan file tersebut ke grup WhatsApp Blok D1).
+          3. Jika Android meminta izin, aktifkan **"Izinkan dari sumber ini"** (*Install unknown apps*), lalu pilih **"Tetap instal"** bila muncul peringatan Play Protect.
+          4. Buka aplikasi dan masuk menggunakan **akun Google masing-masing** lalu pilih nomor rumah (`D1-01` s.d. `D1-21`).
+          EOF
+
+          if gh release view "$TAG_NAME" > /dev/null 2>&1; then
+            gh release upload "$TAG_NAME" release-assets/Kas-Blok-D1.apk --clobber
+          else
+            gh release create "$TAG_NAME" release-assets/Kas-Blok-D1.apk \
+              --title "Kas Blok D1 ($TAG_NAME)" \
+              --notes-file release-assets/notes.md \
+              --latest
+          fi
+
+      - name: Upload backup Actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kas-Blok-D1-APK
+          path: release-assets/Kas-Blok-D1.apk
+          retention-days: 30

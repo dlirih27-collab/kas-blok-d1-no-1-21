@@ -1,0 +1,362 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all reads and writes by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             'email' in request.auth.token;
+    }
+
+    function isAdmin() {
+      return isEmailVerified() &&
+             request.auth.token.email.lower() == 'dlirih27@gmail.com';
+    }
+
+    function ledgerDoc(ledgerId) {
+      return get(/databases/$(database)/documents/ledgers/$(ledgerId)).data;
+    }
+
+    function isDocTreasurer(data) {
+      return isSignedIn() && (
+        isAdmin() ||
+        (data.treasurerUid != '' && data.treasurerUid == request.auth.uid) ||
+        ('backupTreasurerUids' in data && request.auth.uid in data.backupTreasurerUids) ||
+        (isEmailVerified() && 'backupTreasurerEmails' in data &&
+          request.auth.token.email.lower() in data.backupTreasurerEmails)
+      );
+    }
+
+    function isTreasurer(ledgerId) {
+      return isSignedIn() && (
+        isAdmin() ||
+        (exists(/databases/$(database)/documents/ledgers/$(ledgerId)) &&
+         isDocTreasurer(ledgerDoc(ledgerId)))
+      );
+    }
+
+    function isLedgerMember(ledgerId) {
+      return isSignedIn() && (
+        isTreasurer(ledgerId) ||
+        (exists(/databases/$(database)/documents/ledgers/$(ledgerId)) &&
+         request.auth.uid in ledgerDoc(ledgerId).memberUids)
+      );
+    }
+
+    function isValidLedgerConfig(data) {
+      return data.keys().hasAll([
+               'title', 'monthlyFee', 'treasurerUid', 'pinHash', 'pinSalt',
+               'pinConfigured', 'memberUids', 'residents', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'title', 'monthlyFee', 'treasurerUid', 'treasurerEmail', 'treasurerName',
+               'backupTreasurerEmails', 'backupTreasurerUids',
+               'pinHash', 'pinSalt', 'pinConfigured', 'memberUids',
+               'residents', 'residentPhones', 'houseOwnerUids', 'phoneEditHouseId',
+               'paymentInfo', 'createdAt', 'updatedAt'
+             ]) &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
+             data.monthlyFee is int && data.monthlyFee > 0 && data.monthlyFee <= 10000000 &&
+             data.treasurerUid is string && data.treasurerUid.size() <= 128 &&
+             (!('treasurerEmail' in data) || (data.treasurerEmail is string && data.treasurerEmail.size() <= 160)) &&
+             (!('treasurerName' in data) || (data.treasurerName is string && data.treasurerName.size() <= 60)) &&
+             (!('backupTreasurerEmails' in data) || (data.backupTreasurerEmails is list && data.backupTreasurerEmails.size() <= 5)) &&
+             (!('backupTreasurerUids' in data) || (data.backupTreasurerUids is list && data.backupTreasurerUids.size() <= 5)) &&
+             data.pinHash is string && data.pinHash.size() <= 128 &&
+             data.pinSalt is string && data.pinSalt.size() <= 128 &&
+             data.pinConfigured is bool &&
+             data.memberUids is list && data.memberUids.size() <= 100 &&
+             (data.memberUids.size() == 0 || data.memberUids[0] is string) &&
+             data.residents is map && data.residents.keys().size() >= 1 && data.residents.keys().size() <= 30 &&
+             (!('residentPhones' in data) || (data.residentPhones is map && data.residentPhones.keys().size() <= 30)) &&
+             (!('houseOwnerUids' in data) || (data.houseOwnerUids is map && data.houseOwnerUids.keys().size() <= 30)) &&
+             (!('phoneEditHouseId' in data) || (data.phoneEditHouseId is string && data.phoneEditHouseId.size() <= 16)) &&
+             (!('paymentInfo' in data) || (data.paymentInfo is map && data.paymentInfo.keys().size() <= 8)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidYearlySummary(data) {
+      return data.keys().hasAll([
+               'year', 'openingBalance', 'duesMonths', 'monthlyIncome', 'monthlyExpense',
+               'categoryExpenses', 'totalDuesIncome', 'totalOtherIncome', 'totalExpense',
+               'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'year', 'openingBalance', 'duesMonths', 'monthlyIncome', 'monthlyExpense',
+               'categoryExpenses', 'totalDuesIncome', 'totalOtherIncome', 'totalExpense',
+               'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.year is int && data.year >= 2020 && data.year <= 2100 &&
+             data.openingBalance is int && data.openingBalance >= 0 &&
+             data.duesMonths is map && data.duesMonths.keys().size() <= 30 &&
+             data.monthlyIncome is map && data.monthlyIncome.keys().size() <= 12 &&
+             data.monthlyExpense is map && data.monthlyExpense.keys().size() <= 12 &&
+             data.categoryExpenses is map && data.categoryExpenses.keys().size() <= 20 &&
+             data.totalDuesIncome is int && data.totalDuesIncome >= 0 &&
+             data.totalOtherIncome is int && data.totalOtherIncome >= 0 &&
+             data.totalExpense is int && data.totalExpense >= 0 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMonthlyDoc(data) {
+      return data.keys().hasAll([
+               'monthKey', 'year', 'month', 'transactions', 'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'monthKey', 'year', 'month', 'transactions', 'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.monthKey is string && data.monthKey.size() >= 6 && data.monthKey.size() <= 10 &&
+             data.year is int && data.year >= 2020 && data.year <= 2100 &&
+             data.month is int && data.month >= 1 && data.month <= 12 &&
+             data.transactions is list && data.transactions.size() <= 250 &&
+             (data.transactions.size() == 0 || data.transactions[0] is map) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidReceiptDoc(data, assetId) {
+      return data.keys().hasAll(['assetId', 'imageBase64', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['assetId', 'imageBase64', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.assetId is string && data.assetId == assetId &&
+             data.imageBase64 is string && data.imageBase64.size() >= 16 && data.imageBase64.size() <= 250000 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAnnouncement(data, announcementId) {
+      return data.keys().hasAll([
+               'id', 'title', 'body', 'category', 'pinned', 'authorName', 'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'title', 'body', 'category', 'pinned', 'authorName', 'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.id is string && data.id == announcementId &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
+             data.body is string && data.body.size() >= 2 && data.body.size() <= 500 &&
+             data.category is string && data.category in ['Kegiatan', 'Keamanan', 'Iuran', 'Info'] &&
+             data.pinned is bool &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserSessionProfile(data, userId) {
+      return data.keys().hasAll(['userId', 'selectedRole', 'selectedHouseId', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'selectedRole', 'selectedHouseId', 'createdAt', 'updatedAt']) &&
+             data.userId is string && data.userId == userId &&
+             data.selectedRole is string && data.selectedRole in ['warga', 'bendahara'] &&
+             data.selectedHouseId is string && data.selectedHouseId.size() <= 16 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /ledgers/{ledgerId} {
+      // Allow get only if doc does not exist yet (for first-run check) or caller is member/treasurer/admin
+      allow get: if isValidId(ledgerId) && isSignedIn() && (
+        resource == null ||
+        request.auth.uid in existing().memberUids ||
+        isDocTreasurer(existing())
+      );
+
+      // List strictly scoped to membership/treasurer/admin
+      allow list: if isSignedIn() && (
+        request.auth.uid in existing().memberUids ||
+        isDocTreasurer(existing())
+      );
+
+      // Initial ledger bootstrap by an authenticated user
+      allow create: if isValidId(ledgerId) &&
+                       isSignedIn() &&
+                       isValidLedgerConfig(incoming()) &&
+                       request.auth.uid in incoming().memberUids &&
+                       (incoming().treasurerUid == '' || incoming().treasurerUid == request.auth.uid);
+
+      allow update: if isValidId(ledgerId) &&
+                       isSignedIn() &&
+                       isValidLedgerConfig(incoming()) &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action A: Resident joins Blok D1 memberUids (can only add self)
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                           (
+                             (request.auth.uid in existing().memberUids && incoming().memberUids == existing().memberUids) ||
+                             (!(request.auth.uid in existing().memberUids) &&
+                              incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                              incoming().memberUids.hasAll(existing().memberUids) &&
+                              request.auth.uid in incoming().memberUids)
+                           )
+                         ) ||
+                         // Action B: First-time Bendahara claim when no PIN was configured yet
+                         (
+                           existing().pinConfigured == false &&
+                           existing().treasurerUid == '' &&
+                           incoming().treasurerUid == request.auth.uid &&
+                           incoming().pinConfigured == true &&
+                           incoming().pinHash.size() == 64 &&
+                           incoming().pinSalt.size() >= 16 &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'treasurerUid', 'treasurerEmail', 'treasurerName', 'pinHash', 'pinSalt',
+                             'pinConfigured', 'memberUids', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action C: Active treasurer, backup treasurer, or admin updates config/PIN/residents/paymentInfo
+                         (
+                           isDocTreasurer(existing()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title', 'monthlyFee', 'treasurerUid', 'treasurerEmail', 'treasurerName',
+                             'backupTreasurerEmails', 'backupTreasurerUids',
+                             'pinHash', 'pinSalt', 'pinConfigured', 'memberUids',
+                             'residents', 'residentPhones', 'houseOwnerUids', 'phoneEditHouseId',
+                             'paymentInfo', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action D: Verified Blok D1 resident updates ONLY their own claimed/unclaimed house phone
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'residentPhones', 'houseOwnerUids', 'phoneEditHouseId', 'updatedAt'
+                           ]) &&
+                           'phoneEditHouseId' in incoming() &&
+                           incoming().phoneEditHouseId in existing().residents.keys() &&
+                           incoming().get('residentPhones', {}).diff(existing().get('residentPhones', {})).affectedKeys().hasOnly([incoming().phoneEditHouseId]) &&
+                           incoming().get('houseOwnerUids', {}).diff(existing().get('houseOwnerUids', {})).affectedKeys().hasOnly([incoming().phoneEditHouseId]) &&
+                           (
+                             !(incoming().phoneEditHouseId in existing().get('houseOwnerUids', {})) ||
+                             existing().houseOwnerUids[incoming().phoneEditHouseId] == request.auth.uid
+                           ) &&
+                           incoming().get('houseOwnerUids', {})[incoming().phoneEditHouseId] == request.auth.uid &&
+                           (
+                             !(incoming().phoneEditHouseId in incoming().get('residentPhones', {})) ||
+                             (incoming().residentPhones[incoming().phoneEditHouseId] is string &&
+                              incoming().residentPhones[incoming().phoneEditHouseId].size() <= 20)
+                           )
+                         )
+                       );
+
+      allow delete: if false;
+
+      match /years/{yearId} {
+        allow get: if isValidId(ledgerId) && isValidId(yearId) && isLedgerMember(ledgerId);
+        allow list: if false;
+
+        allow create: if isValidId(ledgerId) && isValidId(yearId) &&
+                         isValidYearlySummary(incoming()) &&
+                         isTreasurer(ledgerId) &&
+                         incoming().updatedBy == request.auth.uid;
+
+        allow update: if isValidId(ledgerId) && isValidId(yearId) &&
+                         isValidYearlySummary(incoming()) &&
+                         isTreasurer(ledgerId) &&
+                         incoming().updatedBy == request.auth.uid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().year == existing().year;
+
+        allow delete: if false;
+      }
+
+      match /months/{monthKey} {
+        allow get: if isValidId(ledgerId) && isValidId(monthKey) && isLedgerMember(ledgerId);
+        allow list: if false;
+
+        allow create: if isValidId(ledgerId) && isValidId(monthKey) &&
+                         isValidMonthlyDoc(incoming()) &&
+                         isTreasurer(ledgerId) &&
+                         incoming().updatedBy == request.auth.uid;
+
+        allow update: if isValidId(ledgerId) && isValidId(monthKey) &&
+                         isValidMonthlyDoc(incoming()) &&
+                         isTreasurer(ledgerId) &&
+                         incoming().updatedBy == request.auth.uid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().monthKey == existing().monthKey &&
+                         incoming().year == existing().year &&
+                         incoming().month == existing().month;
+
+        allow delete: if false;
+      }
+
+      match /receipts/{assetId} {
+        allow get: if isValidId(ledgerId) && isValidId(assetId) && isLedgerMember(ledgerId);
+        allow list: if false;
+
+        allow create: if isValidId(ledgerId) && isValidId(assetId) &&
+                         isTreasurer(ledgerId) &&
+                         isValidReceiptDoc(incoming(), assetId) &&
+                         incoming().updatedBy == request.auth.uid;
+
+        allow update: if isValidId(ledgerId) && isValidId(assetId) &&
+                         isTreasurer(ledgerId) &&
+                         isValidReceiptDoc(incoming(), assetId) &&
+                         incoming().updatedBy == request.auth.uid &&
+                         incoming().createdAt == existing().createdAt;
+
+        allow delete: if isValidId(ledgerId) && isValidId(assetId) && isTreasurer(ledgerId);
+      }
+
+      match /announcements/{announcementId} {
+        allow get, list: if isValidId(ledgerId) && isLedgerMember(ledgerId);
+
+        allow create: if isValidId(ledgerId) && isValidId(announcementId) &&
+                         isTreasurer(ledgerId) &&
+                         isValidAnnouncement(incoming(), announcementId) &&
+                         incoming().updatedBy == request.auth.uid;
+
+        allow update: if isValidId(ledgerId) && isValidId(announcementId) &&
+                         isTreasurer(ledgerId) &&
+                         isValidAnnouncement(incoming(), announcementId) &&
+                         incoming().updatedBy == request.auth.uid &&
+                         incoming().createdAt == existing().createdAt;
+
+        allow delete: if isValidId(ledgerId) && isValidId(announcementId) && isTreasurer(ledgerId);
+      }
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isValidId(userId) && isSignedIn() && request.auth.uid == userId &&
+                       isValidUserSessionProfile(incoming(), userId);
+
+      allow update: if isValidId(userId) && isSignedIn() && request.auth.uid == userId &&
+                       isValidUserSessionProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'selectedRole', 'selectedHouseId', 'updatedAt'
+                       ]);
+
+      allow delete: if isValidId(userId) && isSignedIn() && request.auth.uid == userId;
+    }
+  }
+}

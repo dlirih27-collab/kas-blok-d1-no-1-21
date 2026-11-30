@@ -1,0 +1,377 @@
+package com.example.data
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+import java.security.MessageDigest
+import java.security.SecureRandom
+
+object BlokD1Directory {
+  const val LEDGER_ID = "blok-d1"
+  const val DEFAULT_LEDGER_TITLE = "Kas Warga Blok D1"
+  const val MONTHLY_FEE_IDR = 10_000L
+  const val QRIS_ASSET_ID = "qris_main"
+  const val SUPER_ADMIN_EMAIL = "dlirih27@gmail.com"
+
+  val defaultResidents: List<Pair<String, String>> = listOf(
+    "D1-01" to "Loyo",
+    "D1-02" to "Wahyu",
+    "D1-03" to "Komar",
+    "D1-04" to "Ardi",
+    "D1-05" to "Vero",
+    "D1-06" to "Rahes",
+    "D1-07" to "Hafis",
+    "D1-08" to "Abdul",
+    "D1-09" to "Rosul",
+    "D1-10" to "Hendri",
+    "D1-11" to "Juned",
+    "D1-12" to "Rey",
+    "D1-13" to "Rasyid",
+    "D1-14" to "Maman",
+    "D1-15" to "Wito",
+    "D1-16" to "Abas",
+    "D1-17" to "Bapak Enggar",
+    "D1-18" to "Ayah Tasya",
+    "D1-19" to "Irfan",
+    "D1-20" to "Saroh",
+    "D1-21" to "Mblon",
+  )
+
+  val defaultResidentMap: Map<String, String> = defaultResidents.toMap()
+
+  val houseIds: List<String> = defaultResidents.map { it.first }
+
+  val monthNamesShort = listOf(
+    "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+    "Jul", "Agt", "Sep", "Okt", "Nov", "Des",
+  )
+
+  val monthNamesFull = listOf(
+    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+  )
+
+  val expenseCategories = listOf(
+    "Kebersihan",
+    "Keamanan",
+    "Perbaikan",
+    "Sosial & Acara",
+    "Operasional",
+  )
+
+  val otherIncomeCategories = listOf(
+    "Sumbangan Warga",
+    "Dana Kegiatan",
+    "Bunga / Lainnya",
+  )
+
+  val announcementCategories = listOf(
+    "Info",
+    "Kegiatan",
+    "Keamanan",
+    "Iuran",
+  )
+
+  fun formatMonthKey(year: Int, month: Int): String =
+    "%04d-%02d".format(year, month.coerceIn(1, 12))
+}
+
+enum class TransactionType(val label: String) {
+  DUES("Iuran Warga"),
+  OTHER_INCOME("Pemasukan Lain"),
+  EXPENSE("Pengeluaran");
+
+  companion object {
+    fun fromRaw(raw: String?): TransactionType =
+      entries.firstOrNull { it.name == raw } ?: EXPENSE
+  }
+}
+
+sealed interface SessionRole {
+  data object Unselected : SessionRole
+  data class Warga(val houseId: String, val residentName: String) : SessionRole
+  data object Bendahara : SessionRole
+}
+
+sealed interface UiState<out T> {
+  data object Loading : UiState<Nothing>
+  data class Success<T>(val data: T) : UiState<T>
+  data class Error(val message: String) : UiState<Nothing>
+}
+
+data class PaymentInfo(
+  val bankName: String = "",
+  val accountNumber: String = "",
+  val accountHolder: String = "",
+  val ewalletNote: String = "",
+  val hasQris: Boolean = false,
+) {
+  val isConfigured: Boolean
+    get() =
+      bankName.isNotBlank() ||
+        accountNumber.isNotBlank() ||
+        ewalletNote.isNotBlank() ||
+        hasQris
+
+  fun toFirestoreMap(): Map<String, Any> =
+    mapOf(
+      "bankName" to bankName.trim(),
+      "accountNumber" to accountNumber.trim(),
+      "accountHolder" to accountHolder.trim(),
+      "ewalletNote" to ewalletNote.trim(),
+      "hasQris" to hasQris,
+    )
+
+  companion object {
+    fun fromMap(map: Map<String, Any?>?): PaymentInfo {
+      if (map == null) return PaymentInfo()
+      return PaymentInfo(
+        bankName = map["bankName"] as? String ?: "",
+        accountNumber = map["accountNumber"] as? String ?: "",
+        accountHolder = map["accountHolder"] as? String ?: "",
+        ewalletNote = map["ewalletNote"] as? String ?: "",
+        hasQris = map["hasQris"] as? Boolean ?: false,
+      )
+    }
+  }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class LedgerConfig(
+  @DocumentId val id: String = "",
+  val title: String = BlokD1Directory.DEFAULT_LEDGER_TITLE,
+  val monthlyFee: Long = BlokD1Directory.MONTHLY_FEE_IDR,
+  val treasurerUid: String = "",
+  val treasurerEmail: String? = null,
+  val treasurerName: String = "Bendahara Blok D1",
+  val backupTreasurerEmails: List<String> = emptyList(),
+  val backupTreasurerUids: List<String> = emptyList(),
+  val pinHash: String = "",
+  val pinSalt: String = "",
+  val pinConfigured: Boolean = false,
+  val memberUids: List<String> = emptyList(),
+  val residents: Map<String, String> = BlokD1Directory.defaultResidentMap,
+  val residentPhones: Map<String, String> = emptyMap(),
+  val houseOwnerUids: Map<String, String> = emptyMap(),
+  val phoneEditHouseId: String = "",
+  val paymentInfo: Map<String, Any?> = emptyMap(),
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun orderedResidents(): List<Pair<String, String>> =
+    BlokD1Directory.houseIds.map { houseId ->
+      houseId to (residents[houseId] ?: BlokD1Directory.defaultResidentMap[houseId] ?: houseId)
+    }
+
+  fun phoneFor(houseId: String): String = residentPhones[houseId].orEmpty()
+
+  fun ownerUidFor(houseId: String): String = houseOwnerUids[houseId].orEmpty()
+
+  fun canResidentEditHousePhone(houseId: String, uid: String): Boolean {
+    val owner = ownerUidFor(houseId)
+    return owner.isEmpty() || owner == uid
+  }
+
+  fun parsedPaymentInfo(): PaymentInfo = PaymentInfo.fromMap(paymentInfo)
+
+  fun isUserAuthorizedTreasurer(uid: String, email: String?): Boolean {
+    if (uid.isNotBlank() && (treasurerUid == uid || uid in backupTreasurerUids)) return true
+    if (!email.isNullOrBlank()) {
+      val norm = email.trim().lowercase()
+      if (norm == BlokD1Directory.SUPER_ADMIN_EMAIL) return true
+      if (norm in backupTreasurerEmails.map { it.lowercase() }) return true
+    }
+    return false
+  }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class YearlyLedgerSummary(
+  @DocumentId val id: String = "",
+  val year: Long = 2026L,
+  val openingBalance: Long = 0L,
+  val duesMonths: Map<String, List<Long>> = emptyMap(),
+  val monthlyIncome: Map<String, Long> = emptyMap(),
+  val monthlyExpense: Map<String, Long> = emptyMap(),
+  val categoryExpenses: Map<String, Long> = emptyMap(),
+  val totalDuesIncome: Long = 0L,
+  val totalOtherIncome: Long = 0L,
+  val totalExpense: Long = 0L,
+  val updatedBy: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  val totalIncome: Long
+    get() = totalDuesIncome + totalOtherIncome
+
+  val currentBalance: Long
+    get() = openingBalance + totalIncome - totalExpense
+
+  fun isHousePaid(houseId: String, month: Int): Boolean =
+    duesMonths[houseId]?.any { it.toInt() == month } == true
+
+  fun paidHousesCountForMonth(month: Int): Int =
+    BlokD1Directory.houseIds.count { isHousePaid(it, month) }
+
+  fun paidMonthsForHouse(houseId: String): Set<Int> =
+    duesMonths[houseId]?.map { it.toInt() }?.toSet() ?: emptySet()
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CashTransaction(
+  val txId: String = "",
+  val type: String = TransactionType.EXPENSE.name,
+  val category: String = "Operasional",
+  val amount: Long = 0L,
+  val houseId: String = "",
+  val residentName: String = "",
+  val note: String = "",
+  val hasReceipt: Boolean = false,
+  val dateMillis: Long = 0L,
+  val createdBy: String = "",
+) {
+  val parsedType: TransactionType
+    get() = TransactionType.fromRaw(type)
+
+  fun toFirestoreMap(): Map<String, Any> =
+    mapOf(
+      "txId" to txId,
+      "type" to type,
+      "category" to category,
+      "amount" to amount,
+      "houseId" to houseId,
+      "residentName" to residentName,
+      "note" to note,
+      "hasReceipt" to hasReceipt,
+      "dateMillis" to dateMillis,
+      "createdBy" to createdBy,
+    )
+
+  companion object {
+    fun fromMap(map: Map<String, Any?>): CashTransaction =
+      CashTransaction(
+        txId = map["txId"] as? String ?: "",
+        type = map["type"] as? String ?: TransactionType.EXPENSE.name,
+        category = map["category"] as? String ?: "Operasional",
+        amount = (map["amount"] as? Number)?.toLong() ?: 0L,
+        houseId = map["houseId"] as? String ?: "",
+        residentName = map["residentName"] as? String ?: "",
+        note = map["note"] as? String ?: "",
+        hasReceipt = map["hasReceipt"] as? Boolean ?: false,
+        dateMillis = (map["dateMillis"] as? Number)?.toLong() ?: 0L,
+        createdBy = map["createdBy"] as? String ?: "",
+      )
+  }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class MonthlyTransactionsDoc(
+  @DocumentId val id: String = "",
+  val monthKey: String = "",
+  val year: Long = 2026L,
+  val month: Long = 1L,
+  val transactions: List<Map<String, Any?>> = emptyList(),
+  val updatedBy: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun parsedTransactions(): List<CashTransaction> =
+    transactions.map { CashTransaction.fromMap(it) }.sortedByDescending { it.dateMillis }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ReceiptImageDoc(
+  @DocumentId val docId: String = "",
+  val assetId: String = "",
+  val imageBase64: String = "",
+  val updatedBy: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BlockAnnouncement(
+  @DocumentId val docId: String = "",
+  val id: String = "",
+  val title: String = "",
+  val body: String = "",
+  val category: String = "Info",
+  val pinned: Boolean = false,
+  val authorName: String = "Bendahara",
+  val updatedBy: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  val effectiveId: String
+    get() = id.ifBlank { docId }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserSessionProfile(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val selectedRole: String = "warga",
+  val selectedHouseId: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+object PinSecurity {
+  private val secureRandom = SecureRandom()
+
+  fun generateSalt(): String {
+    val bytes = ByteArray(16)
+    secureRandom.nextBytes(bytes)
+    return bytes.joinToString("") { "%02x".format(it) }
+  }
+
+  fun hashPin(pin: String, salt: String): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    val bytes = digest.digest("$salt:$pin".toByteArray(Charsets.UTF_8))
+    return bytes.joinToString("") { "%02x".format(it) }
+  }
+
+  fun verifyPin(pin: String, salt: String, expectedHash: String): Boolean {
+    if (salt.isBlank() || expectedHash.length != 64) return false
+    val candidate = hashPin(pin, salt)
+    return MessageDigest.isEqual(
+      candidate.toByteArray(Charsets.UTF_8),
+      expectedHash.toByteArray(Charsets.UTF_8),
+    )
+  }
+}
+
+object PhoneFormat {
+  fun sanitizeInput(raw: String): String {
+    val trimmed = raw.trim()
+    val hasPlus = trimmed.startsWith("+")
+    val digits = trimmed.filter { it.isDigit() }.take(15)
+    return if (hasPlus && digits.isNotEmpty()) "+$digits" else digits
+  }
+
+  fun isValidOrBlank(phone: String): Boolean {
+    val clean = phone.trim()
+    if (clean.isEmpty()) return true
+    val digits = clean.filter { it.isDigit() }
+    return digits.length in 8..15
+  }
+
+  fun toWhatsAppDigits(phone: String): String {
+    val digits = phone.filter { it.isDigit() }
+    return when {
+      digits.startsWith("62") -> digits
+      digits.startsWith("0") && digits.length > 1 -> "62${digits.drop(1)}"
+      digits.startsWith("8") -> "62$digits"
+      else -> digits
+    }
+  }
+}

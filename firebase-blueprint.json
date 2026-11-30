@@ -1,0 +1,172 @@
+{
+  "entities": {
+    "LedgerConfig": {
+      "title": "LedgerConfig",
+      "description": "Shared Blok D1 neighborhood treasury configuration, fixed 21 members, payment info, backup treasurers, and house ownership locks.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Treasury title (e.g. Kas Warga Blok D1)." },
+        "monthlyFee": { "type": "integer", "description": "Monthly mandatory dues per house in IDR (default 10000)." },
+        "treasurerUid": { "type": "string", "description": "Firebase Auth UID of the primary authorized treasurer." },
+        "treasurerEmail": { "type": "string", "description": "Email of the primary authorized treasurer." },
+        "treasurerName": { "type": "string", "description": "Display name of the treasurer shown on PDF signatures." },
+        "backupTreasurerEmails": { "type": "array", "description": "Verified emails of backup/co-treasurers (max 5)." },
+        "backupTreasurerUids": { "type": "array", "description": "Firebase Auth UIDs of backup/co-treasurers (max 5)." },
+        "pinHash": { "type": "string", "description": "Salted SHA-256 hex digest of treasurer 6-digit PIN." },
+        "pinSalt": { "type": "string", "description": "Random hex salt for treasurer PIN hashing." },
+        "pinConfigured": { "type": "boolean", "description": "Whether the treasurer PIN has been configured." },
+        "memberUids": { "type": "array", "description": "List of authenticated Firebase UIDs belonging to Blok D1." },
+        "residents": { "type": "object", "description": "Map of houseId (D1-01..D1-21) to resident display name." },
+        "residentPhones": { "type": "object", "description": "Map of houseId (D1-01..D1-21) to resident phone number." },
+        "houseOwnerUids": { "type": "object", "description": "Map of houseId (D1-01..D1-21) to verified owner Google UID." },
+        "phoneEditHouseId": { "type": "string", "description": "Most recent houseId edited via resident self-service." },
+        "paymentInfo": { "type": "object", "description": "Bank/e-wallet/QRIS payment configuration for dues transfers." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": [
+        "title",
+        "monthlyFee",
+        "treasurerUid",
+        "pinHash",
+        "pinSalt",
+        "pinConfigured",
+        "memberUids",
+        "residents",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "YearlyLedgerSummary": {
+      "title": "YearlyLedgerSummary",
+      "description": "Annual Blok D1 dues payment matrix and monthly/category cashflow totals for banking charts.",
+      "type": "object",
+      "properties": {
+        "year": { "type": "integer", "description": "Calendar year (e.g. 2026)." },
+        "openingBalance": { "type": "integer", "description": "Opening cash balance for the year in IDR." },
+        "duesMonths": { "type": "object", "description": "Map of houseId (D1-01..D1-21) to list of paid month numbers (1..12)." },
+        "monthlyIncome": { "type": "object", "description": "Map of month key ('1'..'12') to total income in IDR." },
+        "monthlyExpense": { "type": "object", "description": "Map of month key ('1'..'12') to total expense in IDR." },
+        "categoryExpenses": { "type": "object", "description": "Map of expense category name to total amount in IDR." },
+        "totalDuesIncome": { "type": "integer", "description": "Total mandatory dues collected in the year." },
+        "totalOtherIncome": { "type": "integer", "description": "Total other income collected in the year." },
+        "totalExpense": { "type": "integer", "description": "Total expenses in the year." },
+        "updatedBy": { "type": "string", "description": "UID of the treasurer who last modified this summary." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": [
+        "year",
+        "openingBalance",
+        "duesMonths",
+        "monthlyIncome",
+        "monthlyExpense",
+        "categoryExpenses",
+        "totalDuesIncome",
+        "totalOtherIncome",
+        "totalExpense",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MonthlyTransactionsDoc": {
+      "title": "MonthlyTransactionsDoc",
+      "description": "Monthly cashflow transaction ledger for a specific YYYY-MM period.",
+      "type": "object",
+      "properties": {
+        "monthKey": { "type": "string", "description": "Year-month key formatted as YYYY-MM." },
+        "year": { "type": "integer", "description": "Calendar year." },
+        "month": { "type": "integer", "description": "Calendar month (1..12)." },
+        "transactions": { "type": "array", "description": "List of cashflow transaction maps for the month." },
+        "updatedBy": { "type": "string", "description": "UID of the treasurer who last modified this month." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": [
+        "monthKey",
+        "year",
+        "month",
+        "transactions",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReceiptImageDoc": {
+      "title": "ReceiptImageDoc",
+      "description": "Compressed receipt or QRIS payment image stored as Base64 JPEG.",
+      "type": "object",
+      "properties": {
+        "assetId": { "type": "string", "description": "Matching transaction ID or 'qris_main'." },
+        "imageBase64": { "type": "string", "description": "Compressed JPEG Base64 string." },
+        "updatedBy": { "type": "string", "description": "UID of the treasurer who uploaded this image." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["assetId", "imageBase64", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "BlockAnnouncement": {
+      "title": "BlockAnnouncement",
+      "description": "Neighborhood announcement displayed on the Blok D1 home dashboard.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Announcement document ID." },
+        "title": { "type": "string", "description": "Announcement headline." },
+        "body": { "type": "string", "description": "Announcement details." },
+        "category": { "type": "string", "description": "Tag such as Kegiatan, Keamanan, Iuran, or Info." },
+        "pinned": { "type": "boolean", "description": "Whether the announcement is pinned at the top." },
+        "authorName": { "type": "string", "description": "Author display label." },
+        "updatedBy": { "type": "string", "description": "UID of the treasurer who created/updated it." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["id", "title", "body", "category", "pinned", "authorName", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "UserSessionProfile": {
+      "title": "UserSessionProfile",
+      "description": "Per-user saved house number and role preference.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "selectedRole": { "type": "string", "enum": ["warga", "bendahara"], "description": "Selected role." },
+        "selectedHouseId": { "type": "string", "description": "Selected house ID (D1-01..D1-21) or empty." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": [
+        "userId",
+        "selectedRole",
+        "selectedHouseId",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/ledgers/{ledgerId}": {
+      "schema": { "$ref": "#/entities/LedgerConfig" },
+      "description": "Blok D1 treasury configuration, backup treasurers, payment info, and membership directory."
+    },
+    "/ledgers/{ledgerId}/years/{yearId}": {
+      "schema": { "$ref": "#/entities/YearlyLedgerSummary" },
+      "description": "Annual Blok D1 dues checklist and chart aggregates."
+    },
+    "/ledgers/{ledgerId}/months/{monthKey}": {
+      "schema": { "$ref": "#/entities/MonthlyTransactionsDoc" },
+      "description": "Monthly itemized Blok D1 cash transactions."
+    },
+    "/ledgers/{ledgerId}/receipts/{assetId}": {
+      "schema": { "$ref": "#/entities/ReceiptImageDoc" },
+      "description": "Compressed receipt photos for transactions and QRIS payment code."
+    },
+    "/ledgers/{ledgerId}/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/BlockAnnouncement" },
+      "description": "Blok D1 neighborhood announcements board."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserSessionProfile" },
+      "description": "Authenticated user's selected Blok D1 house and role."
+    }
+  }
+}

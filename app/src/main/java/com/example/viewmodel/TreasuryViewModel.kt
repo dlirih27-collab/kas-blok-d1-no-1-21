@@ -1,0 +1,634 @@
+package com.example.viewmodel
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.BlockAnnouncement
+import com.example.data.BlokD1Directory
+import com.example.data.CashTransaction
+import com.example.data.LedgerConfig
+import com.example.data.MonthlyTransactionsDoc
+import com.example.data.PaymentInfo
+import com.example.data.PinSecurity
+import com.example.data.SessionRole
+import com.example.data.TransactionType
+import com.example.data.TreasuryRepository
+import com.example.data.UiState
+import com.example.data.YearlyLedgerSummary
+import com.example.data.unwrapFirestoreError
+import java.util.Calendar
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TreasuryViewModel(
+  private val repository: TreasuryRepository,
+  val currentUserId: String,
+  val currentUserEmail: String?,
+) : ViewModel() {
+
+  private val calendar = Calendar.getInstance()
+  private val _selectedYear = MutableStateFlow(calendar.get(Calendar.YEAR).coerceIn(2024, 2035))
+  val selectedYear: StateFlow<Int> = _selectedYear.asStateFlow()
+
+  private val _selectedMonth = MutableStateFlow(calendar.get(Calendar.MONTH) + 1)
+  val selectedMonth: StateFlow<Int> = _selectedMonth.asStateFlow()
+
+  private val _sessionRole = MutableStateFlow<SessionRole>(SessionRole.Unselected)
+  val sessionRole: StateFlow<SessionRole> = _sessionRole.asStateFlow()
+
+  private val _isBootstrapping = MutableStateFlow(true)
+  val isBootstrapping: StateFlow<Boolean> = _isBootstrapping.asStateFlow()
+
+  private val _bootstrapError = MutableStateFlow<String?>(null)
+  val bootstrapError: StateFlow<String?> = _bootstrapError.asStateFlow()
+
+  private val _isMutating = MutableStateFlow(false)
+  val isMutating: StateFlow<Boolean> = _isMutating.asStateFlow()
+
+  private val _isReady = MutableStateFlow(false)
+
+  private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 6)
+  val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+  val ledgerState: StateFlow<UiState<LedgerConfig>> =
+    _isReady
+      .flatMapLatest { ready ->
+        if (!ready) {
+          flowOf<UiState<LedgerConfig>>(UiState.Loading)
+        } else {
+          repository
+            .observeLedgerConfig()
+            .map<LedgerConfig?, UiState<LedgerConfig>> { config ->
+              if (config != null) UiState.Success(config) else UiState.Loading
+            }
+            .catch { error ->
+              val root = unwrapFirestoreError(error) ?: throw error
+              Log.w(TAG, "Error observing ledger config", root)
+              emit(UiState.Error(root.localizedMessage ?: "Gagal memuat konfigurasi kas"))
+            }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading,
+      )
+
+  val yearSummaryState: StateFlow<UiState<YearlyLedgerSummary>> =
+    combine(_isReady, _selectedYear) { ready, year -> ready to year }
+      .flatMapLatest { (ready, year) ->
+        if (!ready) {
+          flowOf<UiState<YearlyLedgerSummary>>(UiState.Loading)
+        } else {
+          repository
+            .observeYearSummary(year)
+            .map<YearlyLedgerSummary, UiState<YearlyLedgerSummary>> { UiState.Success(it) }
+            .catch { error ->
+              val root = unwrapFirestoreError(error) ?: throw error
+              Log.w(TAG, "Error observing year summary", root)
+              emit(UiState.Error(root.localizedMessage ?: "Gagal memuat ringkasan tahun $year"))
+            }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading,
+      )
+
+  val monthDocState: StateFlow<UiState<MonthlyTransactionsDoc>> =
+    combine(_isReady, _selectedYear, _selectedMonth) { ready, year, month ->
+        Triple(ready, year, month)
+      }
+      .flatMapLatest { (ready, year, month) ->
+        if (!ready) {
+          flowOf<UiState<MonthlyTransactionsDoc>>(UiState.Loading)
+        } else {
+          repository
+            .observeMonthDoc(year, month)
+            .map<MonthlyTransactionsDoc, UiState<MonthlyTransactionsDoc>> { UiState.Success(it) }
+            .catch { error ->
+              val root = unwrapFirestoreError(error) ?: throw error
+              Log.w(TAG, "Error observing month doc", root)
+              emit(UiState.Error(root.localizedMessage ?: "Gagal memuat mutasi bulanan"))
+            }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading,
+      )
+
+  val qrisBase64State: StateFlow<String?> =
+    _isReady
+      .flatMapLatest { ready ->
+        if (!ready) {
+          flowOf(null)
+        } else {
+          repository
+            .observeQrisImage()
+            .catch { error ->
+              val root = unwrapFirestoreError(error) ?: throw error
+              Log.w(TAG, "Error observing QRIS image", root)
+              emit(null)
+            }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = null,
+      )
+
+  val announcementsState: StateFlow<List<BlockAnnouncement>> =
+    _isReady
+      .flatMapLatest { ready ->
+        if (!ready) {
+          flowOf(emptyList())
+        } else {
+          repository
+            .observeAnnouncements()
+            .catch { error ->
+              val root = unwrapFirestoreError(error) ?: throw error
+              Log.w(TAG, "Error observing announcements", root)
+              emit(emptyList())
+            }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList(),
+      )
+
+  init {
+    bootstrap()
+  }
+
+  fun bootstrap() {
+    viewModelScope.launch {
+      _isBootstrapping.value = true
+      _bootstrapError.value = null
+      val joinRes = repository.ensureLedgerJoinedOrBootstrapped()
+      if (joinRes.isFailure) {
+        _bootstrapError.value =
+          joinRes.exceptionOrNull()?.localizedMessage
+            ?: "Gagal menghubungkan ke database Kas Blok D1."
+        _isBootstrapping.value = false
+        return@launch
+      }
+      val config = joinRes.getOrNull() ?: LedgerConfig()
+      _isReady.value = true
+
+      val savedProfile = repository.getUserSessionProfile()
+      if (savedProfile?.selectedRole == "warga" &&
+        savedProfile.selectedHouseId in BlokD1Directory.houseIds
+      ) {
+        val houseId = savedProfile.selectedHouseId
+        val name =
+          config.residents[houseId] ?: BlokD1Directory.defaultResidentMap[houseId] ?: houseId
+        _sessionRole.value = SessionRole.Warga(houseId, name)
+      }
+      _isBootstrapping.value = false
+    }
+  }
+
+  fun selectYear(year: Int) {
+    _selectedYear.value = year.coerceIn(2020, 2100)
+  }
+
+  fun selectMonth(month: Int) {
+    _selectedMonth.value = month.coerceIn(1, 12)
+  }
+
+  fun showMessage(msg: String) {
+    _snackbarEvents.tryEmit(msg)
+  }
+
+  fun loginAsWarga(houseId: String, residentName: String) {
+    _sessionRole.value = SessionRole.Warga(houseId, residentName)
+    viewModelScope.launch {
+      repository.saveUserSessionProfile("warga", houseId)
+    }
+  }
+
+  fun loginAsBendaharaWithPin(
+    pin: String,
+    ledgerConfig: LedgerConfig,
+    onResult: (Result<Unit>) -> Unit,
+  ) {
+    if (pin.length != 6 || !pin.all { it.isDigit() }) {
+      onResult(Result.failure(IllegalArgumentException("PIN harus 6 digit angka.")))
+      return
+    }
+
+    if (!ledgerConfig.pinConfigured) {
+      viewModelScope.launch {
+        _isMutating.value = true
+        val setupRes = repository.setupOrUpdateTreasurerPin(pin)
+        if (setupRes.isSuccess) {
+          repository.saveUserSessionProfile("bendahara", "")
+          _sessionRole.value = SessionRole.Bendahara
+          _snackbarEvents.tryEmit("PIN Bendahara berhasil dibuat & mode kelola aktif.")
+        }
+        _isMutating.value = false
+        onResult(setupRes)
+      }
+      return
+    }
+
+    val isPinValid = PinSecurity.verifyPin(pin, ledgerConfig.pinSalt, ledgerConfig.pinHash)
+    if (!isPinValid) {
+      onResult(Result.failure(IllegalArgumentException("PIN Bendahara salah. Silakan coba lagi.")))
+      return
+    }
+
+    val isServerTreasurer = ledgerConfig.isUserAuthorizedTreasurer(currentUserId, currentUserEmail)
+    if (!isServerTreasurer) {
+      onResult(
+        Result.failure(
+          IllegalStateException(
+            "Akun Google ini belum terdaftar sebagai Bendahara Utama atau Bendahara Cadangan."
+          )
+        )
+      )
+      return
+    }
+
+    _sessionRole.value = SessionRole.Bendahara
+    viewModelScope.launch { repository.saveUserSessionProfile("bendahara", "") }
+    _snackbarEvents.tryEmit("Berhasil masuk sebagai Bendahara.")
+    onResult(Result.success(Unit))
+  }
+
+  fun resetPinByAuthorizedAccount(
+    newPin: String,
+    ledgerConfig: LedgerConfig,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (!ledgerConfig.isUserAuthorizedTreasurer(currentUserId, currentUserEmail)) {
+      onDone(
+        Result.failure(
+          IllegalStateException(
+            "Hanya akun Google Bendahara Utama, Bendahara Cadangan, atau Admin yang dapat mereset PIN."
+          )
+        )
+      )
+      return
+    }
+    if (newPin.length != 6 || !newPin.all { it.isDigit() }) {
+      onDone(Result.failure(IllegalArgumentException("PIN baru harus 6 digit angka.")))
+      return
+    }
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.setupOrUpdateTreasurerPin(newPin)
+      _isMutating.value = false
+      if (res.isSuccess) {
+        _sessionRole.value = SessionRole.Bendahara
+        repository.saveUserSessionProfile("bendahara", "")
+        _snackbarEvents.tryEmit("PIN berhasil direset & masuk sebagai Bendahara.")
+      }
+      onDone(res)
+    }
+  }
+
+  fun switchRoleOrHouse() {
+    _sessionRole.value = SessionRole.Unselected
+  }
+
+  fun changeTreasurerPin(
+    currentPin: String,
+    newPin: String,
+    ledgerConfig: LedgerConfig,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) {
+      onDone(Result.failure(IllegalStateException("Hanya Bendahara yang dapat mengubah PIN.")))
+      return
+    }
+    if (ledgerConfig.pinConfigured && !PinSecurity.verifyPin(currentPin, ledgerConfig.pinSalt, ledgerConfig.pinHash)) {
+      onDone(Result.failure(IllegalArgumentException("PIN lama tidak sesuai.")))
+      return
+    }
+    if (newPin.length != 6 || !newPin.all { it.isDigit() }) {
+      onDone(Result.failure(IllegalArgumentException("PIN baru harus 6 digit angka.")))
+      return
+    }
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.setupOrUpdateTreasurerPin(newPin)
+      _isMutating.value = false
+      if (res.isSuccess) {
+        _snackbarEvents.tryEmit("PIN Bendahara berhasil diperbarui.")
+      }
+      onDone(res)
+    }
+  }
+
+  fun toggleDuesForMonth(
+    month: Int,
+    houseId: String,
+    residentName: String,
+    markPaid: Boolean,
+    monthlyFee: Long = BlokD1Directory.MONTHLY_FEE_IDR,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    val year = _selectedYear.value
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.toggleHouseDues(year, month, houseId, residentName, markPaid, monthlyFee)
+      _isMutating.value = false
+      res.fold(
+        onSuccess = {
+          val msg =
+            if (markPaid) "$houseId ($residentName) ditandai Lunas ${BlokD1Directory.monthNamesShort[month - 1]}"
+            else "Status iuran $houseId (${BlokD1Directory.monthNamesShort[month - 1]}) dibatalkan"
+          _snackbarEvents.tryEmit(msg)
+        },
+        onFailure = { err ->
+          _snackbarEvents.tryEmit(err.localizedMessage ?: "Gagal memperbarui iuran.")
+        },
+      )
+    }
+  }
+
+  fun toggleDues(
+    houseId: String,
+    residentName: String,
+    markPaid: Boolean,
+    monthlyFee: Long = BlokD1Directory.MONTHLY_FEE_IDR,
+  ) {
+    toggleDuesForMonth(_selectedMonth.value, houseId, residentName, markPaid, monthlyFee)
+  }
+
+  fun payMultipleMonths(
+    houseId: String,
+    residentName: String,
+    months: List<Int>,
+    monthlyFee: Long = BlokD1Directory.MONTHLY_FEE_IDR,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    val year = _selectedYear.value
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.payMultipleMonthsDues(year, months, houseId, residentName, monthlyFee)
+      _isMutating.value = false
+      res.fold(
+        onSuccess = {
+          _snackbarEvents.tryEmit("${months.size} bulan iuran $houseId berhasil dicatat.")
+        },
+        onFailure = { err ->
+          _snackbarEvents.tryEmit(err.localizedMessage ?: "Gagal mencatat iuran multi-bulan.")
+        },
+      )
+    }
+  }
+
+  fun addCashTransaction(
+    type: TransactionType,
+    category: String,
+    amount: Long,
+    note: String,
+    dateMillis: Long,
+    receiptBase64: String? = null,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) {
+      onDone(Result.failure(IllegalStateException("Mode Lihat Saja tidak dapat menambah data.")))
+      return
+    }
+    val year = _selectedYear.value
+    val month = _selectedMonth.value
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res =
+        repository.addCashTransaction(
+          year = year,
+          month = month,
+          type = type,
+          category = category,
+          amount = amount,
+          note = note,
+          dateMillis = dateMillis,
+          receiptBase64 = receiptBase64,
+        )
+      _isMutating.value = false
+      if (res.isSuccess) {
+        _snackbarEvents.tryEmit("Transaksi ${type.label} berhasil disimpan.")
+      }
+      onDone(res)
+    }
+  }
+
+  fun updateCashTransaction(
+    tx: CashTransaction,
+    newReceiptBase64: String? = null,
+    removeReceipt: Boolean = false,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    val year = _selectedYear.value
+    val month = _selectedMonth.value
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res =
+        repository.updateOrDeleteCashTransaction(
+          year = year,
+          month = month,
+          txId = tx.txId,
+          updatedTx = tx,
+          newReceiptBase64 = newReceiptBase64,
+          removeReceipt = removeReceipt,
+        )
+      _isMutating.value = false
+      if (res.isSuccess) _snackbarEvents.tryEmit("Mutasi kas diperbarui.")
+      onDone(res)
+    }
+  }
+
+  fun deleteCashTransaction(txId: String) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    val year = _selectedYear.value
+    val month = _selectedMonth.value
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.updateOrDeleteCashTransaction(year, month, txId, null)
+      _isMutating.value = false
+      res.fold(
+        onSuccess = { _snackbarEvents.tryEmit("Transaksi berhasil dihapus.") },
+        onFailure = { err -> _snackbarEvents.tryEmit(err.localizedMessage ?: "Gagal menghapus transaksi.") },
+      )
+    }
+  }
+
+  fun fetchReceiptImage(assetId: String, onDone: (Result<String?>) -> Unit) {
+    viewModelScope.launch {
+      onDone(repository.fetchReceiptImage(assetId))
+    }
+  }
+
+  fun fetchPreviousYearBalance(onDone: (Result<Long?>) -> Unit) {
+    val targetYear = _selectedYear.value
+    viewModelScope.launch {
+      onDone(repository.fetchPreviousYearEndingBalance(targetYear))
+    }
+  }
+
+  fun updateOpeningBalance(amount: Long, onDone: (Result<Unit>) -> Unit) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    val year = _selectedYear.value
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.updateOpeningBalance(year, amount)
+      _isMutating.value = false
+      if (res.isSuccess) _snackbarEvents.tryEmit("Saldo awal tahun $year diperbarui.")
+      onDone(res)
+    }
+  }
+
+  fun updateMonthlyFee(newFee: Long, onDone: (Result<Unit>) -> Unit) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.updateMonthlyFee(newFee)
+      _isMutating.value = false
+      if (res.isSuccess) _snackbarEvents.tryEmit("Tarif iuran bulanan diperbarui.")
+      onDone(res)
+    }
+  }
+
+  fun updatePaymentInfo(
+    info: PaymentInfo,
+    newQrisBase64: String?,
+    removeQris: Boolean,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.updatePaymentInfo(info, newQrisBase64, removeQris)
+      _isMutating.value = false
+      if (res.isSuccess) _snackbarEvents.tryEmit("Info rekening & QRIS berhasil disimpan.")
+      onDone(res)
+    }
+  }
+
+  fun updateTreasurerManagement(
+    treasurerName: String,
+    backupEmails: List<String>,
+    claimPrimaryForSelf: Boolean,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res =
+        repository.updateTreasurerManagement(
+          treasurerName = treasurerName,
+          backupEmails = backupEmails,
+          claimPrimaryForSelf = claimPrimaryForSelf,
+        )
+      _isMutating.value = false
+      if (res.isSuccess) {
+        val msg =
+          if (claimPrimaryForSelf) "Akun ini kini menjadi Bendahara Utama & pengaturan disimpan."
+          else "Pengaturan Bendahara & cadangan berhasil diperbarui."
+        _snackbarEvents.tryEmit(msg)
+      }
+      onDone(res)
+    }
+  }
+
+  fun updateResidentContact(
+    houseId: String,
+    newName: String,
+    newPhone: String,
+    resetOwnerLock: Boolean = false,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.updateResidentContact(houseId, newName, newPhone, resetOwnerLock)
+      _isMutating.value = false
+      if (res.isSuccess) {
+        _snackbarEvents.tryEmit("Data kontak $houseId ($newName) berhasil diperbarui.")
+      }
+      onDone(res)
+    }
+  }
+
+  fun updateSelfHousePhone(
+    houseId: String,
+    newPhone: String,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    val role = _sessionRole.value
+    if (role !is SessionRole.Warga || role.houseId != houseId) {
+      onDone(Result.failure(IllegalStateException("Anda hanya dapat mengedit nomor rumah yang sedang dipilih.")))
+      return
+    }
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.updateSelfHousePhone(houseId, newPhone)
+      _isMutating.value = false
+      if (res.isSuccess) {
+        _snackbarEvents.tryEmit("Nomor telepon rumah $houseId berhasil disimpan.")
+      }
+      onDone(res)
+    }
+  }
+
+  fun saveAnnouncement(
+    id: String?,
+    title: String,
+    body: String,
+    category: String,
+    pinned: Boolean,
+    authorName: String,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.saveAnnouncement(id, title, body, category, pinned, authorName)
+      _isMutating.value = false
+      if (res.isSuccess) _snackbarEvents.tryEmit("Pengumuman warga dipublikasikan.")
+      onDone(res)
+    }
+  }
+
+  fun deleteAnnouncement(id: String) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.deleteAnnouncement(id)
+      _isMutating.value = false
+      res.fold(
+        onSuccess = { _snackbarEvents.tryEmit("Pengumuman dihapus.") },
+        onFailure = { _snackbarEvents.tryEmit(it.localizedMessage ?: "Gagal menghapus pengumuman.") },
+      )
+    }
+  }
+
+  private companion object {
+    const val TAG = "TreasuryVM"
+    const val STOP_TIMEOUT_MILLIS = 5000L
+  }
+}

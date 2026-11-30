@@ -1,0 +1,6 @@
+{
+  "name": "Kas Blok D1",
+  "description": "Aplikasi pengelolaan kas warga Blok D1 No 1-21 dengan tampilan modern banking, grafik bulat dan batang, login nomor rumah, serta akun Bendahara ber-PIN.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
