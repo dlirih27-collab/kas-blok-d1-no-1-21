@@ -76,7 +76,7 @@ service cloud.firestore {
                'backupTreasurerEmails', 'backupTreasurerUids',
                'pinHash', 'pinSalt', 'pinConfigured', 'memberUids',
                'residents', 'residentPhones', 'houseOwnerUids', 'phoneEditHouseId',
-               'paymentInfo', 'createdAt', 'updatedAt'
+               'paymentInfo', 'appUpdate', 'createdAt', 'updatedAt'
              ]) &&
              data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
              data.monthlyFee is int && data.monthlyFee > 0 && data.monthlyFee <= 10000000 &&
@@ -95,6 +95,24 @@ service cloud.firestore {
              (!('houseOwnerUids' in data) || (data.houseOwnerUids is map && data.houseOwnerUids.keys().size() <= 30)) &&
              (!('phoneEditHouseId' in data) || (data.phoneEditHouseId is string && data.phoneEditHouseId.size() <= 16)) &&
              (!('paymentInfo' in data) || (data.paymentInfo is map && data.paymentInfo.keys().size() <= 8)) &&
+             (!('appUpdate' in data) || (
+               data.appUpdate is map &&
+               data.appUpdate.keys().size() <= 6 &&
+               (!('latestVersionCode' in data.appUpdate) || (
+                 data.appUpdate.latestVersionCode is int && data.appUpdate.latestVersionCode >= 0 && data.appUpdate.latestVersionCode <= 100000
+               )) &&
+               (!('latestVersionName' in data.appUpdate) || (
+                 data.appUpdate.latestVersionName is string && data.appUpdate.latestVersionName.size() <= 24
+               )) &&
+               (!('downloadUrl' in data.appUpdate) || (
+                 data.appUpdate.downloadUrl is string &&
+                 data.appUpdate.downloadUrl.size() <= 300 &&
+                 (data.appUpdate.downloadUrl == '' || data.appUpdate.downloadUrl.matches('^https://.*'))
+               )) &&
+               (!('releaseNotes' in data.appUpdate) || (
+                 data.appUpdate.releaseNotes is string && data.appUpdate.releaseNotes.size() <= 300
+               ))
+             )) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -237,7 +255,7 @@ service cloud.firestore {
                              'backupTreasurerEmails', 'backupTreasurerUids',
                              'pinHash', 'pinSalt', 'pinConfigured', 'memberUids',
                              'residents', 'residentPhones', 'houseOwnerUids', 'phoneEditHouseId',
-                             'paymentInfo', 'updatedAt'
+                             'paymentInfo', 'appUpdate', 'updatedAt'
                            ])
                          ) ||
                          // Action D: Verified Blok D1 resident updates ONLY their own claimed/unclaimed house phone

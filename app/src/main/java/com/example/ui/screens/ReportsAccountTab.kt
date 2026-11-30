@@ -70,12 +70,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.data.AppUpdateInfo
 import com.example.data.BlokD1Directory
 import com.example.data.LedgerConfig
 import com.example.data.MonthlyTransactionsDoc
 import com.example.data.PaymentInfo
 import com.example.data.SessionRole
 import com.example.data.YearlyLedgerSummary
+import com.example.ui.components.AppVersionCard
+import com.example.ui.components.EditAppUpdateDialog
 import com.example.ui.components.EditPaymentInfoDialog
 import com.example.ui.theme.BankingNumberStyle
 import com.example.ui.theme.Coral600
@@ -109,6 +112,7 @@ fun ReportsAccountTab(
     claimPrimaryForSelf: Boolean,
     onDone: (Result<Unit>) -> Unit,
   ) -> Unit,
+  onSaveAppUpdateInfo: (AppUpdateInfo, onDone: (Result<Unit>) -> Unit) -> Unit,
   onSignOutGoogle: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -125,6 +129,7 @@ fun ReportsAccountTab(
   var showMonthlyFeeDialog by remember { mutableStateOf(false) }
   var showPaymentInfoDialog by remember { mutableStateOf(false) }
   var showTreasurerMgmtDialog by remember { mutableStateOf(false) }
+  var showAppUpdateDialog by remember { mutableStateOf(false) }
 
   var reminderSettings by remember { mutableStateOf(DuesReminderScheduler.loadSettings(context)) }
 
@@ -487,6 +492,14 @@ fun ReportsAccountTab(
         }
       }
     }
+
+    item {
+      AppVersionCard(
+        appUpdate = ledgerConfig.parsedAppUpdate(),
+        isBendahara = isBendahara,
+        onEditUpdateInfoClick = { showAppUpdateDialog = true },
+      )
+    }
   }
 
   // Dialog Ubah PIN
@@ -817,6 +830,15 @@ fun ReportsAccountTab(
       dismissButton = {
         TextButton(onClick = { showTreasurerMgmtDialog = false }) { Text("Batal") }
       },
+    )
+  }
+
+  if (showAppUpdateDialog && isBendahara) {
+    EditAppUpdateDialog(
+      initialInfo = ledgerConfig.parsedAppUpdate(),
+      isMutating = isMutating,
+      onSave = onSaveAppUpdateInfo,
+      onDismiss = { showAppUpdateDialog = false },
     )
   }
 }

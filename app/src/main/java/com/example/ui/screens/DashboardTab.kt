@@ -44,6 +44,7 @@ import com.example.data.PaymentInfo
 import com.example.data.SessionRole
 import com.example.data.YearlyLedgerSummary
 import com.example.ui.components.AnnouncementsSection
+import com.example.ui.components.AppUpdateBannerCard
 import com.example.ui.components.BankingHeroBalanceCard
 import com.example.ui.components.EditPaymentInfoDialog
 import com.example.ui.components.MonthYearSelectorBar
@@ -87,6 +88,8 @@ fun DashboardTab(
     onDone: (Result<Unit>) -> Unit,
   ) -> Unit,
   onDeleteAnnouncement: (String) -> Unit,
+  updateBannerDismissed: Boolean,
+  onDismissUpdateBanner: () -> Unit,
 ) {
   val monthIncome = yearSummary.monthlyIncome[selectedMonth.toString()] ?: 0L
   val monthExpense = yearSummary.monthlyExpense[selectedMonth.toString()] ?: 0L
@@ -114,6 +117,14 @@ fun DashboardTab(
         sessionRole = sessionRole,
         onShareClick = onShareClick,
         onSwitchRoleClick = onSwitchRoleClick,
+      )
+    }
+
+    item {
+      AppUpdateBannerCard(
+        appUpdate = ledgerConfig.parsedAppUpdate(),
+        visible = !updateBannerDismissed,
+        onDismissForSession = onDismissUpdateBanner,
       )
     }
 

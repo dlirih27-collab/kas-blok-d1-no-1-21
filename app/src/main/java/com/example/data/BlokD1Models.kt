@@ -138,6 +138,44 @@ data class PaymentInfo(
   }
 }
 
+data class AppUpdateInfo(
+  val latestVersionCode: Long = 0L,
+  val latestVersionName: String = "",
+  val downloadUrl: String = "",
+  val releaseNotes: String = "",
+  val updatedAtMillis: Long = 0L,
+) {
+  fun isUpdateAvailable(installedVersionCode: Int): Boolean =
+    latestVersionCode > installedVersionCode.toLong() && latestVersionName.isNotBlank()
+
+  fun isValidHttpsUrl(): Boolean {
+    val clean = downloadUrl.trim()
+    return clean.isEmpty() || clean.startsWith("https://")
+  }
+
+  fun toFirestoreMap(): Map<String, Any> =
+    mapOf(
+      "latestVersionCode" to latestVersionCode,
+      "latestVersionName" to latestVersionName.trim().take(24),
+      "downloadUrl" to downloadUrl.trim().take(300),
+      "releaseNotes" to releaseNotes.trim().take(300),
+      "updatedAtMillis" to updatedAtMillis,
+    )
+
+  companion object {
+    fun fromMap(map: Map<String, Any?>?): AppUpdateInfo {
+      if (map == null) return AppUpdateInfo()
+      return AppUpdateInfo(
+        latestVersionCode = (map["latestVersionCode"] as? Number)?.toLong() ?: 0L,
+        latestVersionName = map["latestVersionName"] as? String ?: "",
+        downloadUrl = map["downloadUrl"] as? String ?: "",
+        releaseNotes = map["releaseNotes"] as? String ?: "",
+        updatedAtMillis = (map["updatedAtMillis"] as? Number)?.toLong() ?: 0L,
+      )
+    }
+  }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class LedgerConfig(
@@ -158,6 +196,7 @@ data class LedgerConfig(
   val houseOwnerUids: Map<String, String> = emptyMap(),
   val phoneEditHouseId: String = "",
   val paymentInfo: Map<String, Any?> = emptyMap(),
+  val appUpdate: Map<String, Any?> = emptyMap(),
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -176,6 +215,8 @@ data class LedgerConfig(
   }
 
   fun parsedPaymentInfo(): PaymentInfo = PaymentInfo.fromMap(paymentInfo)
+
+  fun parsedAppUpdate(): AppUpdateInfo = AppUpdateInfo.fromMap(appUpdate)
 
   fun isUserAuthorizedTreasurer(uid: String, email: String?): Boolean {
     if (uid.isNotBlank() && (treasurerUid == uid || uid in backupTreasurerUids)) return true

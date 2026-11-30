@@ -92,16 +92,20 @@ jobs:
       - name: Prepare release APK
         run: |
           mkdir -p release-assets
-          cp app/build/outputs/apk/debug/app-debug.apk release-assets/Kas-Blok-D1.apk
-          ls -lh release-assets/Kas-Blok-D1.apk
+          APP_VER=$(grep 'versionName' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          [ -n "$APP_VER" ] || APP_VER="1.1"
+          echo "APP_VERSION_NAME=$APP_VER" >> "$GITHUB_ENV"
+          cp app/build/outputs/apk/debug/app-debug.apk "release-assets/Kas-Blok-D1-v${APP_VER}.apk"
+          ls -lh "release-assets/Kas-Blok-D1-v${APP_VER}.apk"
 
       - name: Publish APK to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: v1.0.${{ github.run_number }}
+          TAG_NAME: v${{ env.APP_VERSION_NAME }}-b${{ github.run_number }}
         run: |
+          APK_FILE="release-assets/Kas-Blok-D1-v${APP_VERSION_NAME}.apk"
           cat << EOF > release-assets/notes.md
-          ### Aplikasi Android Kas Blok D1 (Build #${{ github.run_number }})
+          ### Aplikasi Android Kas Blok D1 v${APP_VERSION_NAME} (Build #${{ github.run_number }})
 
           **Sidik Jari Sertifikat (untuk Firebase Console → Project Settings → Add fingerprint):**
           - **SHA-1:** \`${SIGNING_SHA1}\`
@@ -109,18 +113,18 @@ jobs:
           - **Sumber Keystore:** ${KEYSTORE_SOURCE}
 
           **Cara Mengunduh & Memasang di HP Warga:**
-          1. Pastikan **SHA-1** di atas sudah didaftarkan di Firebase Console proyek Anda agar **Login Google** warga berfungsi.
-          2. Ketuk file **Kas-Blok-D1.apk** di bagian *Assets* di bawah untuk mengunduh langsung ke HP.
-          3. Bagikan file \`.apk\` ke grup WhatsApp Blok D1 (aktifkan *"Izinkan dari sumber ini"* dan pilih *"Tetap instal"* bila diminta Android).
+          1. Pastikan **SHA-1** di atas sudah didaftarkan di Firebase Console proyek Anda agar **Login Google** warga berfungsi (cukup sekali jika \`DEBUG_KEYSTORE_BASE64\` sudah tersimpan).
+          2. Ketuk file **Kas-Blok-D1-v${APP_VERSION_NAME}.apk** di bagian *Assets* di bawah untuk mengunduh langsung ke HP.
+          3. Bagikan file \`.apk\` ke grup WhatsApp Blok D1 (atau unggah ke Google Drive lalu tempel link-nya di menu Akun → Atur Link Update).
           4. Buka aplikasi dan masuk menggunakan **akun Google masing-masing** lalu pilih nomor rumah (\`D1-01\` s.d. \`D1-21\`).
           EOF
           sed -i 's/^          //' release-assets/notes.md
 
           if gh release view "$TAG_NAME" > /dev/null 2>&1; then
-            gh release upload "$TAG_NAME" release-assets/Kas-Blok-D1.apk --clobber
+            gh release upload "$TAG_NAME" "$APK_FILE" --clobber
           else
-            gh release create "$TAG_NAME" release-assets/Kas-Blok-D1.apk \
-              --title "Kas Blok D1 ($TAG_NAME)" \
+            gh release create "$TAG_NAME" "$APK_FILE" \
+              --title "Kas Blok D1 $TAG_NAME" \
               --notes-file release-assets/notes.md \
               --latest
           fi
@@ -129,7 +133,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Kas-Blok-D1-APK
-          path: release-assets/Kas-Blok-D1.apk
+          path: release-assets/Kas-Blok-D1-v*.apk
           retention-days: 30
 
       - name: Upload reusable keystore backup artifact

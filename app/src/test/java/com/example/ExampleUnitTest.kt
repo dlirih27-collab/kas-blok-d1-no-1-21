@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.data.AppUpdateInfo
 import com.example.data.BlokD1Directory
 import com.example.data.LedgerConfig
 import com.example.data.PaymentInfo
@@ -70,5 +71,25 @@ class ExampleUnitTest {
     assertEquals("Rp 660.000", CurrencyFormat.formatRupiah(summary.currentBalance))
     assertTrue(PaymentInfo(bankName = "BCA", accountNumber = "123456").isConfigured)
     assertTrue(DuesReminderScheduler.computeNextTriggerMillis(5) > System.currentTimeMillis())
+  }
+
+  @Test
+  fun appUpdate_detectsNewerVersionAndValidatesHttpsUrl() {
+    val newer =
+      AppUpdateInfo(
+        latestVersionCode = 2L,
+        latestVersionName = "1.1",
+        downloadUrl = "https://drive.google.com/file/d/abc/view",
+      )
+    assertTrue(newer.isUpdateAvailable(installedVersionCode = 1))
+    assertFalse(newer.isUpdateAvailable(installedVersionCode = 2))
+    assertTrue(newer.isValidHttpsUrl())
+
+    val badUrl = newer.copy(downloadUrl = "http://insecure.example.com/app.apk")
+    assertFalse(badUrl.isValidHttpsUrl())
+
+    val config = LedgerConfig(appUpdate = newer.toFirestoreMap())
+    assertEquals("1.1", config.parsedAppUpdate().latestVersionName)
+    assertEquals(2L, config.parsedAppUpdate().latestVersionCode)
   }
 }

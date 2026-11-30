@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AppUpdateInfo
 import com.example.data.BlockAnnouncement
 import com.example.data.BlokD1Directory
 import com.example.data.CashTransaction
@@ -60,6 +61,7 @@ class TreasuryViewModel(
   val isMutating: StateFlow<Boolean> = _isMutating.asStateFlow()
 
   private val _isReady = MutableStateFlow(false)
+  private var syncedVersionCode: Long = -1L
 
   private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 6)
   val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
@@ -525,6 +527,47 @@ class TreasuryViewModel(
       val res = repository.updatePaymentInfo(info, newQrisBase64, removeQris)
       _isMutating.value = false
       if (res.isSuccess) _snackbarEvents.tryEmit("Info rekening & QRIS berhasil disimpan.")
+      onDone(res)
+    }
+  }
+
+  fun syncInstalledBuildIfNewerTreasurer(
+    ledgerConfig: LedgerConfig,
+    installedVersionCode: Int,
+    installedVersionName: String,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    val installedLong = installedVersionCode.toLong()
+    if (syncedVersionCode == installedLong) return
+    syncedVersionCode = installedLong
+
+    val currentCloud = ledgerConfig.parsedAppUpdate()
+    if (installedLong > currentCloud.latestVersionCode) {
+      val updated =
+        currentCloud.copy(
+          latestVersionCode = installedLong,
+          latestVersionName = installedVersionName,
+          releaseNotes =
+            currentCloud.releaseNotes.ifBlank {
+              "Pembaruan aplikasi Kas Blok D1 versi $installedVersionName."
+            },
+        )
+      viewModelScope.launch {
+        val res = repository.updateAppUpdateInfo(updated)
+        if (res.isSuccess) {
+          _snackbarEvents.tryEmit("Versi baru v$installedVersionName otomatis disinkronkan ke seluruh warga.")
+        }
+      }
+    }
+  }
+
+  fun updateAppUpdateInfo(info: AppUpdateInfo, onDone: (Result<Unit>) -> Unit) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.updateAppUpdateInfo(info)
+      _isMutating.value = false
+      if (res.isSuccess) _snackbarEvents.tryEmit("Info pembaruan aplikasi berhasil disimpan.")
       onDone(res)
     }
   }

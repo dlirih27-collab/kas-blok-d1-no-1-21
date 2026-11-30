@@ -908,6 +908,38 @@ class TreasuryRepository(
     }
   }
 
+  suspend fun updateAppUpdateInfo(info: AppUpdateInfo): Result<Unit> {
+    return try {
+      requireUserId()
+      val cleanVersionName = info.latestVersionName.trim().take(24)
+      require(info.latestVersionCode in 1L..100_000L) { "Kode build harus antara 1 s/d 100.000." }
+      require(cleanVersionName.isNotBlank()) { "Nama versi terbaru wajib diisi." }
+      require(info.isValidHttpsUrl()) { "Tautan unduhan wajib diawali https:// atau kosongkan." }
+
+      val cleanInfo =
+        info.copy(
+          latestVersionName = cleanVersionName,
+          downloadUrl = info.downloadUrl.trim().take(300),
+          releaseNotes = info.releaseNotes.trim().take(300),
+          updatedAtMillis = System.currentTimeMillis(),
+        )
+      ledgerRef
+        .update(
+          mapOf(
+            "appUpdate" to cleanInfo.toFirestoreMap(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, ledgerRef.path)
+      Result.failure(e)
+    }
+  }
+
   suspend fun updateTreasurerManagement(
     treasurerName: String,
     backupEmails: List<String>,

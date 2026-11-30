@@ -374,6 +374,57 @@ test("Backup treasurer access, receipts, and announcements enforcement", async (
   await assertFails(
     wargaDb.collection("ledgers").doc(LEDGER_ID).collection("receipts").doc("qris_main").delete()
   );
+
+  // Treasurer can update appUpdate with valid HTTPS Drive URL
+  await assertSucceeds(
+    backupDb
+      .collection("ledgers")
+      .doc(LEDGER_ID)
+      .update({
+        appUpdate: {
+          latestVersionCode: 2,
+          latestVersionName: "1.1",
+          downloadUrl: "https://drive.google.com/file/d/abc123/view",
+          releaseNotes: "Deteksi versi baru otomatis.",
+          updatedAtMillis: Date.now(),
+        },
+        updatedAt: pastDate(900),
+      })
+  );
+
+  // Non-HTTPS download URL blocked
+  await assertFails(
+    backupDb
+      .collection("ledgers")
+      .doc(LEDGER_ID)
+      .update({
+        appUpdate: {
+          latestVersionCode: 2,
+          latestVersionName: "1.1",
+          downloadUrl: "http://insecure.example.com/app.apk",
+          releaseNotes: "Bad URL",
+          updatedAtMillis: Date.now(),
+        },
+        updatedAt: pastDate(800),
+      })
+  );
+
+  // Warga CANNOT modify appUpdate
+  await assertFails(
+    wargaDb
+      .collection("ledgers")
+      .doc(LEDGER_ID)
+      .update({
+        appUpdate: {
+          latestVersionCode: 99,
+          latestVersionName: "9.9",
+          downloadUrl: "https://evil.example.com/app.apk",
+          releaseNotes: "Spoof",
+          updatedAtMillis: Date.now(),
+        },
+        updatedAt: pastDate(700),
+      })
+  );
 });
 
 test("First-time Bendahara claim when ledger bootstrapped by Warga first", async () => {

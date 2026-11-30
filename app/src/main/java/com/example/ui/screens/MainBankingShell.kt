@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -51,6 +52,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.R
 import com.example.auth.signOutGoogle
 import com.example.data.MonthlyTransactionsDoc
@@ -196,7 +198,18 @@ fun MainBankingShell(
   }
 
   var activeTab by remember { mutableIntStateOf(0) }
+  var updateBannerDismissed by remember { mutableStateOf(false) }
   BackHandler(enabled = activeTab != 0) { activeTab = 0 }
+
+  LaunchedEffect(sessionRole, ledgerConfig.appUpdate) {
+    if (sessionRole is SessionRole.Bendahara) {
+      viewModel.syncInstalledBuildIfNewerTreasurer(
+        ledgerConfig = ledgerConfig,
+        installedVersionCode = BuildConfig.VERSION_CODE,
+        installedVersionName = BuildConfig.VERSION_NAME,
+      )
+    }
+  }
 
   val yearSummary =
     when (val ys = yearSummaryState) {
@@ -316,6 +329,8 @@ fun MainBankingShell(
                   onSavePaymentInfo = viewModel::updatePaymentInfo,
                   onSaveAnnouncement = viewModel::saveAnnouncement,
                   onDeleteAnnouncement = viewModel::deleteAnnouncement,
+                  updateBannerDismissed = updateBannerDismissed,
+                  onDismissUpdateBanner = { updateBannerDismissed = true },
                 )
 
               1 ->
@@ -379,6 +394,7 @@ fun MainBankingShell(
                   onUpdateMonthlyFee = viewModel::updateMonthlyFee,
                   onSavePaymentInfo = viewModel::updatePaymentInfo,
                   onUpdateTreasurerManagement = viewModel::updateTreasurerManagement,
+                  onSaveAppUpdateInfo = viewModel::updateAppUpdateInfo,
                   onSignOutGoogle = handleGoogleSignOut,
                 )
             }

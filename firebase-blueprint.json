@@ -21,6 +21,7 @@
         "houseOwnerUids": { "type": "object", "description": "Map of houseId (D1-01..D1-21) to verified owner Google UID." },
         "phoneEditHouseId": { "type": "string", "description": "Most recent houseId edited via resident self-service." },
         "paymentInfo": { "type": "object", "description": "Bank/e-wallet/QRIS payment configuration for dues transfers." },
+        "appUpdate": { "type": "object", "description": "Latest app release metadata (versionCode, versionName, downloadUrl, releaseNotes)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
       },
