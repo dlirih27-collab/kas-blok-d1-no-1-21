@@ -30,28 +30,56 @@ jobs:
           mkdir -p "$ANDROID_HOME/licenses"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
 
-      - name: Restore signing keystore & verify Firebase config
+      - name: Verify Firebase config & prepare signing keystore
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
-          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
-          else
-            echo "::error::Secret DEBUG_KEYSTORE_BASE64 belum ditambahkan di Settings -> Secrets and variables -> Actions."
-            exit 1
-          fi
+          mkdir -p release-assets
 
           if [ ! -f app/google-services.json ]; then
             if [ -n "$GOOGLE_SERVICES_JSON" ]; then
               printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             else
-              echo "::error::File app/google-services.json belum ada di repo dan secret GOOGLE_SERVICES_JSON belum diisi."
+              echo "::error::Konfigurasi Firebase belum ditemukan. Unduh google-services.json dari Firebase Console (gen-lang-client-0155367179) lalu simpan ke GitHub Secret GOOGLE_SERVICES_JSON."
               exit 1
             fi
           fi
+
+          if [ -f debug.keystore.base64 ]; then
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+            KEYSTORE_SOURCE="File repositori"
+          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+            KEYSTORE_SOURCE="GitHub Secret DEBUG_KEYSTORE_BASE64"
+          else
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            KEYSTORE_SOURCE="Dibuat otomatis oleh GitHub Actions"
+          fi
+
+          base64 -w 0 debug.keystore > release-assets/debug.keystore.base64.txt
+
+          SHA1_FP=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E '^\s*SHA-?1:' | head -n 1 | sed -E 's/.*SHA-?1:[[:space:]]*//')
+          SHA256_FP=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E '^\s*SHA-?256:' | head -n 1 | sed -E 's/.*SHA-?256:[[:space:]]*//')
+
+          echo "SIGNING_SHA1=$SHA1_FP" >> "$GITHUB_ENV"
+          echo "SIGNING_SHA256=$SHA256_FP" >> "$GITHUB_ENV"
+          echo "KEYSTORE_SOURCE=$KEYSTORE_SOURCE" >> "$GITHUB_ENV"
+
+          {
+            echo "### Info Penandatanganan APK"
+            echo "- Sumber Keystore: $KEYSTORE_SOURCE"
+            echo "- **SHA-1**: \`$SHA1_FP\`"
+            echo "- **SHA-256**: \`$SHA256_FP\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -72,15 +100,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: v1.0.${{ github.run_number }}
         run: |
-          sed 's/^          //' << 'EOF' > release-assets/notes.md
+          cat << EOF > release-assets/notes.md
           ### Aplikasi Android Kas Blok D1 (Build #${{ github.run_number }})
 
+          **Sidik Jari Sertifikat (untuk Firebase Console → Project Settings → Add fingerprint):**
+          - **SHA-1:** \`${SIGNING_SHA1}\`
+          - **SHA-256:** \`${SIGNING_SHA256}\`
+          - **Sumber Keystore:** ${KEYSTORE_SOURCE}
+
           **Cara Mengunduh & Memasang di HP Warga:**
-          1. Ketuk file **Kas-Blok-D1.apk** di bagian *Assets* di bawah untuk mengunduh langsung ke HP.
-          2. Buka file `.apk` yang sudah terunduh (atau bagikan file tersebut ke grup WhatsApp Blok D1).
-          3. Jika Android meminta izin, aktifkan **"Izinkan dari sumber ini"** (*Install unknown apps*), lalu pilih **"Tetap instal"** bila muncul peringatan Play Protect.
-          4. Buka aplikasi dan masuk menggunakan **akun Google masing-masing** lalu pilih nomor rumah (`D1-01` s.d. `D1-21`).
+          1. Pastikan **SHA-1** di atas sudah didaftarkan di Firebase Console proyek Anda agar **Login Google** warga berfungsi.
+          2. Ketuk file **Kas-Blok-D1.apk** di bagian *Assets* di bawah untuk mengunduh langsung ke HP.
+          3. Bagikan file \`.apk\` ke grup WhatsApp Blok D1 (aktifkan *"Izinkan dari sumber ini"* dan pilih *"Tetap instal"* bila diminta Android).
+          4. Buka aplikasi dan masuk menggunakan **akun Google masing-masing** lalu pilih nomor rumah (\`D1-01\` s.d. \`D1-21\`).
           EOF
+          sed -i 's/^          //' release-assets/notes.md
 
           if gh release view "$TAG_NAME" > /dev/null 2>&1; then
             gh release upload "$TAG_NAME" release-assets/Kas-Blok-D1.apk --clobber
@@ -96,4 +130,11 @@ jobs:
         with:
           name: Kas-Blok-D1-APK
           path: release-assets/Kas-Blok-D1.apk
+          retention-days: 30
+
+      - name: Upload reusable keystore backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-keystore-base64-backup
+          path: release-assets/debug.keystore.base64.txt
           retention-days: 30
