@@ -3,6 +3,8 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AccessCheckResult
+import com.example.data.AccessRequest
 import com.example.data.AppUpdateInfo
 import com.example.data.BlockAnnouncement
 import com.example.data.BlokD1Directory
@@ -39,6 +41,7 @@ class TreasuryViewModel(
   private val repository: TreasuryRepository,
   val currentUserId: String,
   val currentUserEmail: String?,
+  val currentUserName: String? = null,
 ) : ViewModel() {
 
   private val calendar = Calendar.getInstance()
@@ -50,6 +53,9 @@ class TreasuryViewModel(
 
   private val _sessionRole = MutableStateFlow<SessionRole>(SessionRole.Unselected)
   val sessionRole: StateFlow<SessionRole> = _sessionRole.asStateFlow()
+
+  private val _hasLedgerAccess = MutableStateFlow<Boolean?>(null)
+  val hasLedgerAccess: StateFlow<Boolean?> = _hasLedgerAccess.asStateFlow()
 
   private val _isBootstrapping = MutableStateFlow(true)
   val isBootstrapping: StateFlow<Boolean> = _isBootstrapping.asStateFlow()
@@ -178,6 +184,48 @@ class TreasuryViewModel(
         initialValue = emptyList(),
       )
 
+  val myAccessRequestState: StateFlow<AccessRequest?> =
+    _hasLedgerAccess
+      .flatMapLatest { granted ->
+        if (granted == false) {
+          repository
+            .observeMyAccessRequest()
+            .catch { error ->
+              val root = unwrapFirestoreError(error) ?: throw error
+              Log.w(TAG, "Error observing personal access request", root)
+              emit(null)
+            }
+        } else {
+          flowOf(null)
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = null,
+      )
+
+  val pendingAccessRequestsState: StateFlow<List<AccessRequest>> =
+    combine(_isReady, _sessionRole) { ready, role -> ready && role is SessionRole.Bendahara }
+      .flatMapLatest { shouldListen ->
+        if (!shouldListen) {
+          flowOf(emptyList())
+        } else {
+          repository
+            .observePendingAccessRequests()
+            .catch { error ->
+              val root = unwrapFirestoreError(error) ?: throw error
+              Log.w(TAG, "Error observing pending access requests", root)
+              emit(emptyList())
+            }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList(),
+      )
+
   init {
     bootstrap()
   }
@@ -186,27 +234,67 @@ class TreasuryViewModel(
     viewModelScope.launch {
       _isBootstrapping.value = true
       _bootstrapError.value = null
-      val joinRes = repository.ensureLedgerJoinedOrBootstrapped()
-      if (joinRes.isFailure) {
+      val checkRes = repository.checkOrBootstrapLedgerAccess()
+      if (checkRes.isFailure) {
         _bootstrapError.value =
-          joinRes.exceptionOrNull()?.localizedMessage
+          checkRes.exceptionOrNull()?.localizedMessage
             ?: "Gagal menghubungkan ke database Kas Blok D1."
         _isBootstrapping.value = false
         return@launch
       }
-      val config = joinRes.getOrNull() ?: LedgerConfig()
-      _isReady.value = true
 
-      val savedProfile = repository.getUserSessionProfile()
-      if (savedProfile?.selectedRole == "warga" &&
-        savedProfile.selectedHouseId in BlokD1Directory.houseIds
-      ) {
-        val houseId = savedProfile.selectedHouseId
-        val name =
-          config.residents[houseId] ?: BlokD1Directory.defaultResidentMap[houseId] ?: houseId
-        _sessionRole.value = SessionRole.Warga(houseId, name)
+      when (val result = checkRes.getOrNull()) {
+        is AccessCheckResult.PendingApproval -> {
+          _hasLedgerAccess.value = false
+          _isReady.value = false
+          _sessionRole.value = SessionRole.Unselected
+          _isBootstrapping.value = false
+          return@launch
+        }
+        is AccessCheckResult.Granted -> {
+          val config = result.ledgerConfig
+          val isTreasurer = config.isUserAuthorizedTreasurer(currentUserId, currentUserEmail)
+          val ownedHouseId = config.ownedHouseIdFor(currentUserId)
+
+          if (!isTreasurer && ownedHouseId == null) {
+            _hasLedgerAccess.value = false
+            _isReady.value = false
+            _sessionRole.value = SessionRole.Unselected
+            _isBootstrapping.value = false
+            return@launch
+          }
+
+          _hasLedgerAccess.value = true
+          _isReady.value = true
+
+          if (!isTreasurer && ownedHouseId != null) {
+            val name =
+              config.residents[ownedHouseId]
+                ?: BlokD1Directory.defaultResidentMap[ownedHouseId]
+                ?: ownedHouseId
+            _sessionRole.value = SessionRole.Warga(ownedHouseId, name)
+          } else {
+            val savedProfile = repository.getUserSessionProfile()
+            if (savedProfile?.selectedRole == "warga" &&
+              savedProfile.selectedHouseId in BlokD1Directory.houseIds
+            ) {
+              val houseId = savedProfile.selectedHouseId
+              val name =
+                config.residents[houseId]
+                  ?: BlokD1Directory.defaultResidentMap[houseId]
+                  ?: houseId
+              _sessionRole.value = SessionRole.Warga(houseId, name)
+            } else {
+              _sessionRole.value = SessionRole.Unselected
+            }
+          }
+          _isBootstrapping.value = false
+        }
+        null -> {
+          _bootstrapError.value = "Status akses tidak diketahui."
+          _isBootstrapping.value = false
+        }
       }
-      _isBootstrapping.value = false
     }
   }
 
@@ -222,10 +310,84 @@ class TreasuryViewModel(
     _snackbarEvents.tryEmit(msg)
   }
 
-  fun loginAsWarga(houseId: String, residentName: String) {
-    _sessionRole.value = SessionRole.Warga(houseId, residentName)
+  fun submitAccessRequest(
+    houseId: String,
+    residentName: String,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
     viewModelScope.launch {
-      repository.saveUserSessionProfile("warga", houseId)
+      _isMutating.value = true
+      val res = repository.submitAccessRequest(houseId, residentName)
+      _isMutating.value = false
+      if (res.isSuccess) {
+        _snackbarEvents.tryEmit("Pengajuan rumah $houseId dikirim. Menunggu persetujuan Bendahara.")
+      }
+      onDone(res)
+    }
+  }
+
+  fun cancelAccessRequest(onDone: (Result<Unit>) -> Unit) {
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.cancelMyAccessRequest()
+      _isMutating.value = false
+      if (res.isSuccess) {
+        _snackbarEvents.tryEmit("Pengajuan akses dibatalkan.")
+      }
+      onDone(res)
+    }
+  }
+
+  fun approveAccessRequest(
+    request: AccessRequest,
+    targetHouseId: String,
+    useRequesterName: Boolean,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.approveAccessRequest(request, targetHouseId, useRequesterName)
+      _isMutating.value = false
+      if (res.isSuccess) {
+        _snackbarEvents.tryEmit("${request.requesterEmail} disetujui untuk rumah $targetHouseId.")
+      }
+      onDone(res)
+    }
+  }
+
+  fun rejectAccessRequest(
+    request: AccessRequest,
+    reason: String,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.rejectAccessRequest(request, reason)
+      _isMutating.value = false
+      if (res.isSuccess) {
+        _snackbarEvents.tryEmit("Pengajuan ${request.requesterEmail} ditolak.")
+      }
+      onDone(res)
+    }
+  }
+
+  fun loginAsWarga(houseId: String, residentName: String, ledgerConfig: LedgerConfig) {
+    val isTreasurer = ledgerConfig.isUserAuthorizedTreasurer(currentUserId, currentUserEmail)
+    val ownedHouse = ledgerConfig.ownedHouseIdFor(currentUserId)
+    val allowedHouseId =
+      when {
+        isTreasurer -> houseId
+        ownedHouse != null -> ownedHouse
+        else -> return
+      }
+    val resolvedName =
+      ledgerConfig.residents[allowedHouseId]
+        ?: residentName.ifBlank { BlokD1Directory.defaultResidentMap[allowedHouseId] ?: allowedHouseId }
+    _sessionRole.value = SessionRole.Warga(allowedHouseId, resolvedName)
+    viewModelScope.launch {
+      repository.saveUserSessionProfile("warga", allowedHouseId)
     }
   }
 
@@ -310,7 +472,11 @@ class TreasuryViewModel(
     }
   }
 
-  fun switchRoleOrHouse() {
+  fun switchRoleOrHouse(ledgerConfig: LedgerConfig) {
+    if (!ledgerConfig.isUserAuthorizedTreasurer(currentUserId, currentUserEmail)) {
+      _snackbarEvents.tryEmit("Akun warga terkunci ke rumah yang sudah disetujui Bendahara.")
+      return
+    }
     _sessionRole.value = SessionRole.Unselected
   }
 

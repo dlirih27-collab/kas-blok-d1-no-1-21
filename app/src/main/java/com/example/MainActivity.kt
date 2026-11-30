@@ -46,6 +46,7 @@ fun KasBlokD1App() {
   } else {
     val uid = user.uid
     val email = user.email
+    val displayName = user.displayName
     key(uid) {
       val viewModel: TreasuryViewModel =
         viewModel(
@@ -63,6 +64,7 @@ fun KasBlokD1App() {
                   repository = TreasuryRepository(db = db, auth = auth),
                   currentUserId = uid,
                   currentUserEmail = email,
+                  currentUserName = displayName,
                 )
               }
             },

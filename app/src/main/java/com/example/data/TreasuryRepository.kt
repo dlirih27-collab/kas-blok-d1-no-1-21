@@ -51,7 +51,11 @@ class TreasuryRepository(
 
   private fun userRef(uid: String) = db.collection("users").document(uid)
 
-  suspend fun ensureLedgerJoinedOrBootstrapped(): Result<LedgerConfig> {
+  private fun accessRequestsCollection() = db.collection("accessRequests")
+
+  private fun accessRequestRef(uid: String) = accessRequestsCollection().document(uid)
+
+  suspend fun checkOrBootstrapLedgerAccess(): Result<AccessCheckResult> {
     val path = ledgerRef.path
     return try {
       val uid = requireUserId()
@@ -60,15 +64,7 @@ class TreasuryRepository(
           ledgerRef.get().await()
         } catch (e: FirebaseFirestoreException) {
           if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-            ledgerRef
-              .update(
-                mapOf(
-                  "memberUids" to FieldValue.arrayUnion(uid),
-                  "updatedAt" to FieldValue.serverTimestamp(),
-                )
-              )
-              .await()
-            ledgerRef.get().await()
+            return Result.success(AccessCheckResult.PendingApproval)
           } else {
             throw e
           }
@@ -86,6 +82,8 @@ class TreasuryRepository(
             "pinConfigured" to false,
             "memberUids" to listOf(uid),
             "residents" to BlokD1Directory.defaultResidentMap,
+            "houseOwnerUids" to emptyMap<String, String>(),
+            "houseOwnerEmails" to emptyMap<String, String>(),
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
           )
@@ -96,29 +94,237 @@ class TreasuryRepository(
             LedgerConfig::class.java,
             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
           ) ?: LedgerConfig()
-        Result.success(parsed)
+        Result.success(AccessCheckResult.Granted(parsed))
       } else {
         val parsed =
           existingSnapshot.toObject(
             LedgerConfig::class.java,
             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
           ) ?: LedgerConfig()
-        if (uid !in parsed.memberUids) {
-          ledgerRef
-            .update(
-              mapOf(
-                "memberUids" to FieldValue.arrayUnion(uid),
-                "updatedAt" to FieldValue.serverTimestamp(),
-              )
-            )
-            .await()
-        }
-        Result.success(parsed)
+        Result.success(AccessCheckResult.Granted(parsed))
       }
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.WRITE, path)
+      handleFirestoreError(e, OperationType.GET, path)
+      Result.failure(e)
+    }
+  }
+
+  fun observeMyAccessRequest(): Flow<AccessRequest?> = flow {
+    val uid = requireUserId()
+    val ref = accessRequestRef(uid)
+    emitAll(
+      ref
+        .snapshots()
+        .map { snapshot ->
+          if (!snapshot.exists()) null
+          else
+            snapshot.toObject(
+              AccessRequest::class.java,
+              DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            )
+        }
+        .catch { error ->
+          val root = unwrapFirestoreError(error) ?: throw error
+          if (auth.currentUser?.uid == uid) {
+            handleFirestoreError(root, OperationType.GET, ref.path)
+          }
+          throw error
+        }
+    )
+  }
+
+  fun observePendingAccessRequests(): Flow<List<AccessRequest>> = flow {
+    val uid = requireUserId()
+    val queryRef = accessRequestsCollection().whereEqualTo("status", "pending")
+    emitAll(
+      queryRef
+        .snapshots()
+        .map { query ->
+          query.documents
+            .mapNotNull { doc ->
+              doc.toObject(
+                AccessRequest::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+              )
+            }
+            .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+        }
+        .catch { error ->
+          val root = unwrapFirestoreError(error) ?: throw error
+          if (auth.currentUser?.uid == uid) {
+            handleFirestoreError(root, OperationType.LIST, accessRequestsCollection().path)
+          }
+          throw error
+        }
+    )
+  }
+
+  suspend fun submitAccessRequest(houseId: String, residentName: String): Result<Unit> {
+    val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Belum login Google."))
+    val ref = accessRequestRef(uid)
+    return try {
+      val email =
+        auth.currentUser?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+          ?: throw IllegalStateException("Email Google terverifikasi tidak ditemukan.")
+      require(houseId in BlokD1Directory.houseIds) { "Nomor rumah tidak valid." }
+      val cleanName = residentName.trim().take(40)
+      require(cleanName.length in 2..40) { "Nama penghuni minimal 2 karakter." }
+
+      val existingSnap = ref.get().await()
+      val createdAt = existingSnap.getTimestamp("createdAt")
+      ref
+        .set(
+          mapOf(
+            "userId" to uid,
+            "requesterEmail" to email,
+            "requesterName" to cleanName,
+            "requestedHouseId" to houseId,
+            "status" to "pending",
+            "createdAt" to (createdAt ?: FieldValue.serverTimestamp()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, ref.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun cancelMyAccessRequest(): Result<Unit> {
+    val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Belum login Google."))
+    val ref = accessRequestRef(uid)
+    return try {
+      val snap = ref.get().await()
+      if (snap.exists()) {
+        ref.delete().await()
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, ref.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun approveAccessRequest(
+    request: AccessRequest,
+    targetHouseId: String,
+    useRequesterName: Boolean = false,
+  ): Result<Unit> {
+    val reqUid = request.userId.ifBlank { request.id }
+    val reqRef = accessRequestRef(reqUid)
+    return try {
+      val reviewerUid = requireUserId()
+      require(reqUid.isNotBlank()) { "Pengenal pengguna pemohon tidak valid." }
+      require(targetHouseId in BlokD1Directory.houseIds) { "Nomor rumah tujuan tidak valid." }
+
+      db.runTransaction { tx ->
+          val ledgerSnap = tx.get(ledgerRef)
+          val reqSnap = tx.get(reqRef)
+          if (!ledgerSnap.exists()) throw IllegalStateException("Dokumen kas belum tersedia.")
+          if (!reqSnap.exists()) throw IllegalStateException("Permintaan akses sudah dibatalkan pemohon.")
+
+          val currentOwners = parseStringMap(ledgerSnap.get("houseOwnerUids")).toMutableMap()
+          val currentOwnerEmails = parseStringMap(ledgerSnap.get("houseOwnerEmails")).toMutableMap()
+          val currentResidents = parseStringMap(ledgerSnap.get("residents")).toMutableMap()
+          if (currentResidents.isEmpty()) currentResidents.putAll(BlokD1Directory.defaultResidentMap)
+
+          val treasurerUid = ledgerSnap.getString("treasurerUid").orEmpty()
+          val backupUids =
+            (ledgerSnap.get("backupTreasurerUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+          val currentMembers =
+            (ledgerSnap.get("memberUids") as? List<*>)?.filterIsInstance<String>()?.toMutableSet()
+              ?: mutableSetOf()
+
+          // Remove reqUid from any previous house so 1 Google account maps to 1 approved house
+          val previousHouseOfRequester =
+            currentOwners.entries.firstOrNull { it.value == reqUid && it.key != targetHouseId }?.key
+          if (previousHouseOfRequester != null) {
+            currentOwners.remove(previousHouseOfRequester)
+            currentOwnerEmails.remove(previousHouseOfRequester)
+          }
+
+          val displacedOwnerUid = currentOwners[targetHouseId].orEmpty()
+          currentOwners[targetHouseId] = reqUid
+          val cleanEmail = request.requesterEmail.trim().lowercase()
+          if (cleanEmail.isNotBlank()) {
+            currentOwnerEmails[targetHouseId] = cleanEmail
+          }
+
+          if (displacedOwnerUid.isNotBlank() &&
+            displacedOwnerUid != reqUid &&
+            displacedOwnerUid != treasurerUid &&
+            displacedOwnerUid !in backupUids &&
+            displacedOwnerUid !in currentOwners.values
+          ) {
+            currentMembers.remove(displacedOwnerUid)
+          }
+          currentMembers.add(reqUid)
+
+          val ledgerUpdates =
+            mutableMapOf<String, Any>(
+              "memberUids" to currentMembers.toList(),
+              "houseOwnerUids" to currentOwners,
+              "houseOwnerEmails" to currentOwnerEmails,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          val reqName = request.requesterName.trim()
+          if (useRequesterName && reqName.length in 2..40) {
+            currentResidents[targetHouseId] = reqName
+            ledgerUpdates["residents"] = currentResidents
+          }
+
+          tx.update(ledgerRef, ledgerUpdates)
+          tx.update(
+            reqRef,
+            mapOf(
+              "status" to "approved",
+              "approvedHouseId" to targetHouseId,
+              "reviewNote" to "",
+              "reviewedBy" to reviewerUid,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+          )
+        }
+        .await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, reqRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun rejectAccessRequest(request: AccessRequest, reason: String): Result<Unit> {
+    val reqUid = request.userId.ifBlank { request.id }
+    val reqRef = accessRequestRef(reqUid)
+    return try {
+      val reviewerUid = requireUserId()
+      require(reqUid.isNotBlank()) { "Pengenal pemohon tidak valid." }
+      reqRef
+        .update(
+          mapOf(
+            "status" to "rejected",
+            "approvedHouseId" to "",
+            "reviewNote" to reason.trim().take(160),
+            "reviewedBy" to reviewerUid,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, reqRef.path)
       Result.failure(e)
     }
   }
@@ -986,7 +1192,7 @@ class TreasuryRepository(
     resetOwnerLock: Boolean = false,
   ): Result<Unit> {
     return try {
-      requireUserId()
+      val reviewerUid = requireUserId()
       require(houseId in BlokD1Directory.houseIds) { "Nomor rumah tidak valid." }
       val trimmedName = newName.trim()
       require(trimmedName.length in 2..40) { "Nama warga harus 2–40 karakter." }
@@ -1004,7 +1210,8 @@ class TreasuryRepository(
       if (cleanPhone.isBlank()) currentPhones.remove(houseId) else currentPhones[houseId] = cleanPhone
 
       val currentOwners = parseStringMap(snap.get("houseOwnerUids")).toMutableMap()
-      if (resetOwnerLock) currentOwners.remove(houseId)
+      val currentOwnerEmails = parseStringMap(snap.get("houseOwnerEmails")).toMutableMap()
+      val removedUid = currentOwners[houseId].orEmpty()
 
       val updatePayload =
         mutableMapOf<String, Any>(
@@ -1013,9 +1220,45 @@ class TreasuryRepository(
           "updatedAt" to FieldValue.serverTimestamp(),
         )
       if (resetOwnerLock) {
+        currentOwners.remove(houseId)
+        currentOwnerEmails.remove(houseId)
         updatePayload["houseOwnerUids"] = currentOwners
+        updatePayload["houseOwnerEmails"] = currentOwnerEmails
+
+        val treasurerUid = snap.getString("treasurerUid").orEmpty()
+        val backupUids =
+          (snap.get("backupTreasurerUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+        val currentMembers =
+          (snap.get("memberUids") as? List<*>)?.filterIsInstance<String>()?.toMutableSet()
+            ?: mutableSetOf()
+        if (removedUid.isNotBlank() &&
+          removedUid != treasurerUid &&
+          removedUid !in backupUids &&
+          removedUid !in currentOwners.values
+        ) {
+          currentMembers.remove(removedUid)
+          updatePayload["memberUids"] = currentMembers.toList()
+        }
       }
+
       ledgerRef.update(updatePayload).await()
+
+      if (resetOwnerLock && removedUid.isNotBlank()) {
+        val reqSnap = accessRequestRef(removedUid).get().await()
+        if (reqSnap.exists()) {
+          accessRequestRef(removedUid)
+            .update(
+              mapOf(
+                "status" to "rejected",
+                "approvedHouseId" to "",
+                "reviewNote" to "Akses rumah $houseId dicabut oleh Bendahara.",
+                "reviewedBy" to reviewerUid,
+                "updatedAt" to FieldValue.serverTimestamp(),
+              )
+            )
+            .await()
+        }
+      }
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -1035,14 +1278,13 @@ class TreasuryRepository(
       }
 
       val snap = ledgerRef.get().await()
-      val currentOwners = parseStringMap(snap.get("houseOwnerUids")).toMutableMap()
+      val currentOwners = parseStringMap(snap.get("houseOwnerUids"))
       val existingOwner = currentOwners[houseId].orEmpty()
-      if (existingOwner.isNotBlank() && existingOwner != uid) {
+      if (existingOwner.isBlank() || existingOwner != uid) {
         throw IllegalStateException(
-          "Nomor HP rumah $houseId sudah terikat pada akun pemilik lain. Hubungi Bendahara untuk mereset kunci rumah."
+          "Hanya pemilik email rumah $houseId yang telah disetujui Bendahara yang dapat mengubah nomor HP ini."
         )
       }
-      currentOwners[houseId] = uid
 
       val currentPhones = parseStringMap(snap.get("residentPhones")).toMutableMap()
       if (cleanPhone.isBlank()) currentPhones.remove(houseId) else currentPhones[houseId] = cleanPhone
@@ -1051,7 +1293,6 @@ class TreasuryRepository(
         .update(
           mapOf(
             "residentPhones" to currentPhones,
-            "houseOwnerUids" to currentOwners,
             "phoneEditHouseId" to houseId,
             "updatedAt" to FieldValue.serverTimestamp(),
           )

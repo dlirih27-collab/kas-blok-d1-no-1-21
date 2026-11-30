@@ -79,6 +79,7 @@ fun BankingHeroBalanceCard(
   selectedMonth: Int,
   selectedYear: Int,
   sessionRole: SessionRole,
+  canSwitchRole: Boolean = false,
   onShareClick: () -> Unit,
   onSwitchRoleClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -155,7 +156,7 @@ fun BankingHeroBalanceCard(
             is SessionRole.Bendahara ->
               Triple(Icons.Default.Lock, "Bendahara", Color(0xFFD97706))
             is SessionRole.Warga ->
-              Triple(Icons.Default.Visibility, "${sessionRole.houseId} · Lihat Saja", Color.White.copy(alpha = 0.18f))
+              Triple(Icons.Default.Lock, "${sessionRole.houseId} · Terverifikasi", Color.White.copy(alpha = 0.18f))
             SessionRole.Unselected ->
               Triple(Icons.Default.Visibility, "Lihat Saja", Color.White.copy(alpha = 0.18f))
           }
@@ -163,7 +164,10 @@ fun BankingHeroBalanceCard(
         Surface(
           color = badgeBg,
           shape = RoundedCornerShape(50),
-          modifier = Modifier.clickable(onClick = onSwitchRoleClick).testTag("hero_role_badge"),
+          modifier =
+            Modifier
+              .then(if (canSwitchRole) Modifier.clickable(onClick = onSwitchRoleClick) else Modifier)
+              .testTag("hero_role_badge"),
         ) {
           Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -255,36 +259,38 @@ fun BankingHeroBalanceCard(
           }
         }
 
-        Surface(
-          color = Color.White.copy(alpha = 0.14f),
-          shape = RoundedCornerShape(12.dp),
-          modifier =
-            Modifier
-              .weight(1f)
-              .height(48.dp)
-              .clip(RoundedCornerShape(12.dp))
-              .clickable(onClick = onSwitchRoleClick)
-              .testTag("hero_switch_access_button"),
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
+        if (canSwitchRole) {
+          Surface(
+            color = Color.White.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(12.dp),
+            modifier =
+              Modifier
+                .weight(1f)
+                .height(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onSwitchRoleClick)
+                .testTag("hero_switch_access_button"),
           ) {
-            Icon(
-              imageVector = Icons.Default.SwapHoriz,
-              contentDescription = "Ganti Akses",
-              tint = Color.White,
-              modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-              text = "Ganti Akses",
-              style = MaterialTheme.typography.labelLarge,
-              color = Color.White,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Default.SwapHoriz,
+                contentDescription = "Ganti Akses",
+                tint = Color.White,
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(Modifier.width(6.dp))
+              Text(
+                text = "Ganti Mode",
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
           }
         }
       }

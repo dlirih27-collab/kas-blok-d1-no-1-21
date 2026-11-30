@@ -34,12 +34,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SupervisorAccount
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -70,6 +72,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.data.AccessRequest
 import com.example.data.AppUpdateInfo
 import com.example.data.BlokD1Directory
 import com.example.data.LedgerConfig
@@ -77,6 +80,7 @@ import com.example.data.MonthlyTransactionsDoc
 import com.example.data.PaymentInfo
 import com.example.data.SessionRole
 import com.example.data.YearlyLedgerSummary
+import com.example.ui.components.AccessRequestsManagementDialog
 import com.example.ui.components.AppVersionCard
 import com.example.ui.components.EditAppUpdateDialog
 import com.example.ui.components.EditPaymentInfoDialog
@@ -92,10 +96,12 @@ fun ReportsAccountTab(
   ledgerConfig: LedgerConfig,
   yearSummary: YearlyLedgerSummary,
   monthDoc: MonthlyTransactionsDoc,
+  pendingAccessRequests: List<AccessRequest>,
   qrisBase64: String?,
   selectedYear: Int,
   selectedMonth: Int,
   sessionRole: SessionRole,
+  canSwitchRole: Boolean,
   userEmail: String?,
   isMutating: Boolean,
   onShareTextReport: () -> Unit,
@@ -113,6 +119,13 @@ fun ReportsAccountTab(
     onDone: (Result<Unit>) -> Unit,
   ) -> Unit,
   onSaveAppUpdateInfo: (AppUpdateInfo, onDone: (Result<Unit>) -> Unit) -> Unit,
+  onApproveAccessRequest: (
+    request: AccessRequest,
+    targetHouseId: String,
+    useRequesterName: Boolean,
+    onDone: (Result<Unit>) -> Unit,
+  ) -> Unit,
+  onRejectAccessRequest: (request: AccessRequest, reason: String, onDone: (Result<Unit>) -> Unit) -> Unit,
   onSignOutGoogle: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -130,6 +143,7 @@ fun ReportsAccountTab(
   var showPaymentInfoDialog by remember { mutableStateOf(false) }
   var showTreasurerMgmtDialog by remember { mutableStateOf(false) }
   var showAppUpdateDialog by remember { mutableStateOf(false) }
+  var showAccessApprovalDialog by remember { mutableStateOf(false) }
 
   var reminderSettings by remember { mutableStateOf(DuesReminderScheduler.loadSettings(context)) }
 
@@ -393,7 +407,7 @@ fun ReportsAccountTab(
               val roleLabel =
                 when (sessionRole) {
                   is SessionRole.Bendahara -> "Bendahara (Akses Edit & Tambah)"
-                  is SessionRole.Warga -> "Warga ${sessionRole.houseId} · ${sessionRole.residentName} (Lihat Saja)"
+                  is SessionRole.Warga -> "Warga ${sessionRole.houseId} · ${sessionRole.residentName} (Terverifikasi)"
                   SessionRole.Unselected -> "Belum Dipilih"
                 }
               Text(
@@ -411,14 +425,40 @@ fun ReportsAccountTab(
             }
           }
 
-          OutlinedButton(
-            onClick = onSwitchRoleOrHouse,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("switch_house_or_role_button"),
-          ) {
-            Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Ganti Nomor Rumah / Masuk Bendahara")
+          if (canSwitchRole) {
+            OutlinedButton(
+              onClick = onSwitchRoleOrHouse,
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("switch_house_or_role_button"),
+            ) {
+              Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(8.dp))
+              Text("Ganti Mode / Pratinjau Warga")
+            }
+          } else if (sessionRole is SessionRole.Warga) {
+            Surface(
+              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Row(
+                modifier = Modifier.padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Lock,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = "Rumah ${sessionRole.houseId} terverifikasi dan terkunci ke email Google ini. Hubungi Bendahara jika pindah rumah atau ganti email.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+              }
+            }
           }
 
           if (isBendahara) {
@@ -428,6 +468,16 @@ fun ReportsAccountTab(
               style = MaterialTheme.typography.labelLarge,
               color = MaterialTheme.colorScheme.primary,
             )
+
+            OutlinedButton(
+              onClick = { showAccessApprovalDialog = true },
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("manage_access_requests_button"),
+            ) {
+              Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(8.dp))
+              Text("Persetujuan Akses Warga (${pendingAccessRequests.size})")
+            }
 
             OutlinedButton(
               onClick = { showPaymentInfoDialog = true },
@@ -839,6 +889,17 @@ fun ReportsAccountTab(
       isMutating = isMutating,
       onSave = onSaveAppUpdateInfo,
       onDismiss = { showAppUpdateDialog = false },
+    )
+  }
+
+  if (showAccessApprovalDialog && isBendahara) {
+    AccessRequestsManagementDialog(
+      pendingRequests = pendingAccessRequests,
+      ledgerConfig = ledgerConfig,
+      isMutating = isMutating,
+      onApprove = onApproveAccessRequest,
+      onReject = onRejectAccessRequest,
+      onDismiss = { showAccessApprovalDialog = false },
     )
   }
 }

@@ -327,6 +327,16 @@ fun DuesTab(
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val ownerEmail = ledgerConfig.ownerEmailFor(houseId)
+                if (isBendahara && ownerEmail.isNotBlank()) {
+                  Text(
+                    text = "Email terikat: $ownerEmail",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
               }
 
               if (isBendahara) {
@@ -680,12 +690,20 @@ fun DuesTab(
     var resetLock by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
     val hasOwnerLock = ledgerConfig.ownerUidFor(houseId).isNotBlank()
+    val boundEmail = ledgerConfig.ownerEmailFor(houseId)
 
     AlertDialog(
       onDismissRequest = { editContactHouse = null },
       title = { Text("Edit Data Warga $houseId") },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          if (boundEmail.isNotBlank()) {
+            Text(
+              text = "Akun Google terikat: $boundEmail",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
           OutlinedTextField(
             value = newName,
             onValueChange = {
@@ -715,7 +733,7 @@ fun DuesTab(
             ) {
               Checkbox(checked = resetLock, onCheckedChange = { resetLock = it })
               Text(
-                text = "Reset ikatan akun Google pemilik rumah ini",
+                text = "Cabut akses & putuskan ikatan email pemilik rumah ini",
                 style = MaterialTheme.typography.bodySmall,
               )
             }

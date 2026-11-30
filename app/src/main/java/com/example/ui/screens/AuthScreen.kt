@@ -147,13 +147,13 @@ fun AuthScreen(
         ) {
           FeatureHintRow(
             icon = Icons.Default.Home,
-            title = "Login Nomor Rumah (D1-01 s/d D1-21)",
-            subtitle = "Warga cukup pilih nomor rumah untuk mode lihat saja",
+            title = "Akses Warga Terverifikasi Email",
+            subtitle = "Masuk Google, pilih rumah (D1-01 s/d D1-21), lalu tunggu persetujuan Bendahara",
           )
           FeatureHintRow(
             icon = Icons.Default.Lock,
-            title = "Akun Bendahara Terproteksi PIN",
-            subtitle = "Hanya Bendahara yang dapat menambah & mengedit kas",
+            title = "Input Data Khusus Bendahara",
+            subtitle = "Hanya Bendahara yang berhak mencatat iuran, mutasi, & menyetujui akses",
           )
           FeatureHintRow(
             icon = Icons.Default.CloudSync,

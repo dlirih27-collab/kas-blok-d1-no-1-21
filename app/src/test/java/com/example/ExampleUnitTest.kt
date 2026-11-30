@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.data.AccessRequest
 import com.example.data.AppUpdateInfo
 import com.example.data.BlokD1Directory
 import com.example.data.LedgerConfig
@@ -52,9 +53,18 @@ class ExampleUnitTest {
     assertTrue(config.isUserAuthorizedTreasurer("uid_backup", "CADANGAN@example.com"))
     assertFalse(config.isUserAuthorizedTreasurer("uid_warga", "warga@example.com"))
 
-    assertTrue(config.canResidentEditHousePhone("D1-01", "uid_any"))
+    assertFalse(config.canResidentEditHousePhone("D1-01", "uid_any"))
     assertTrue(config.canResidentEditHousePhone("D1-05", "uid_owner_5"))
     assertFalse(config.canResidentEditHousePhone("D1-05", "uid_other"))
+    assertEquals("D1-05", config.ownedHouseIdFor("uid_owner_5"))
+    assertEquals(null, config.ownedHouseIdFor("uid_other"))
+  }
+
+  @Test
+  fun accessRequest_tracksPendingApprovedAndRejectedStatuses() {
+    assertTrue(AccessRequest(status = "pending").isPending)
+    assertTrue(AccessRequest(status = "approved").isApproved)
+    assertTrue(AccessRequest(status = "rejected").isRejected)
   }
 
   @Test

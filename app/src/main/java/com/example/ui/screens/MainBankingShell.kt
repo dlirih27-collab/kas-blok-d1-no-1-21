@@ -93,6 +93,9 @@ fun MainBankingShell(
 
   val isBootstrapping by viewModel.isBootstrapping.collectAsStateWithLifecycle()
   val bootstrapError by viewModel.bootstrapError.collectAsStateWithLifecycle()
+  val hasLedgerAccess by viewModel.hasLedgerAccess.collectAsStateWithLifecycle()
+  val myAccessRequest by viewModel.myAccessRequestState.collectAsStateWithLifecycle()
+  val pendingAccessRequests by viewModel.pendingAccessRequestsState.collectAsStateWithLifecycle()
   val sessionRole by viewModel.sessionRole.collectAsStateWithLifecycle()
   val ledgerState by viewModel.ledgerState.collectAsStateWithLifecycle()
   val yearSummaryState by viewModel.yearSummaryState.collectAsStateWithLifecycle()
@@ -151,6 +154,20 @@ fun MainBankingShell(
     return
   }
 
+  if (hasLedgerAccess == false) {
+    AccessRequestScreen(
+      userEmail = viewModel.currentUserEmail,
+      userDisplayName = viewModel.currentUserName,
+      myRequest = myAccessRequest,
+      isMutating = isMutating,
+      onSubmitRequest = viewModel::submitAccessRequest,
+      onCancelRequest = viewModel::cancelAccessRequest,
+      onRefreshAccess = { viewModel.bootstrap() },
+      onSignOutGoogle = handleGoogleSignOut,
+    )
+    return
+  }
+
   val ledgerConfig =
     when (val state = ledgerState) {
       is UiState.Success -> state.data
@@ -177,13 +194,34 @@ fun MainBankingShell(
       }
     }
 
+  val isTreasurer = ledgerConfig.isUserAuthorizedTreasurer(viewModel.currentUserId, viewModel.currentUserEmail)
+  val ownedHouseId = ledgerConfig.ownedHouseIdFor(viewModel.currentUserId)
+
+  LaunchedEffect(isTreasurer, ownedHouseId, ledgerConfig.residents) {
+    if (!isTreasurer && ownedHouseId == null) {
+      viewModel.bootstrap()
+    } else if (!isTreasurer && ownedHouseId != null) {
+      val resolvedName = ledgerConfig.residents[ownedHouseId] ?: ownedHouseId
+      val current = sessionRole
+      if (current !is SessionRole.Warga || current.houseId != ownedHouseId || current.residentName != resolvedName) {
+        viewModel.loginAsWarga(ownedHouseId, resolvedName, ledgerConfig)
+      }
+    }
+  }
+
   if (sessionRole is SessionRole.Unselected) {
+    if (!isTreasurer) {
+      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator()
+      }
+      return
+    }
     HouseLoginScreen(
       ledgerConfig = ledgerConfig,
       isMutating = isMutating,
       currentUserId = viewModel.currentUserId,
       userEmail = viewModel.currentUserEmail,
-      onSelectWargaHouse = { houseId, name -> viewModel.loginAsWarga(houseId, name) },
+      onSelectWargaHouse = { houseId, name -> viewModel.loginAsWarga(houseId, name, ledgerConfig) },
       onSubmitBendaharaPin = { pin, onError ->
         viewModel.loginAsBendaharaWithPin(pin, ledgerConfig) { res ->
           res.onFailure { onError(it.localizedMessage ?: "Gagal masuk Bendahara") }
@@ -314,21 +352,25 @@ fun MainBankingShell(
                   yearSummary = yearSummary,
                   monthDoc = monthDoc,
                   announcements = announcements,
+                  pendingAccessRequests = pendingAccessRequests,
                   qrisBase64 = qrisBase64,
                   selectedYear = selectedYear,
                   selectedMonth = selectedMonth,
                   sessionRole = sessionRole,
+                  canSwitchRole = isTreasurer,
                   isMutating = isMutating,
                   onYearChange = viewModel::selectYear,
                   onMonthChange = viewModel::selectMonth,
                   onShareClick = shareText,
-                  onSwitchRoleClick = viewModel::switchRoleOrHouse,
+                  onSwitchRoleClick = { viewModel.switchRoleOrHouse(ledgerConfig) },
                   onNavigateToDues = { activeTab = 1 },
                   onNavigateToTransactions = { activeTab = 2 },
                   onTransactionClick = { activeTab = 2 },
                   onSavePaymentInfo = viewModel::updatePaymentInfo,
                   onSaveAnnouncement = viewModel::saveAnnouncement,
                   onDeleteAnnouncement = viewModel::deleteAnnouncement,
+                  onApproveAccessRequest = viewModel::approveAccessRequest,
+                  onRejectAccessRequest = viewModel::rejectAccessRequest,
                   updateBannerDismissed = updateBannerDismissed,
                   onDismissUpdateBanner = { updateBannerDismissed = true },
                 )
@@ -377,15 +419,17 @@ fun MainBankingShell(
                   ledgerConfig = ledgerConfig,
                   yearSummary = yearSummary,
                   monthDoc = monthDoc,
+                  pendingAccessRequests = pendingAccessRequests,
                   qrisBase64 = qrisBase64,
                   selectedYear = selectedYear,
                   selectedMonth = selectedMonth,
                   sessionRole = sessionRole,
+                  canSwitchRole = isTreasurer,
                   userEmail = viewModel.currentUserEmail,
                   isMutating = isMutating,
                   onShareTextReport = shareText,
                   onSharePdfReport = sharePdf,
-                  onSwitchRoleOrHouse = viewModel::switchRoleOrHouse,
+                  onSwitchRoleOrHouse = { viewModel.switchRoleOrHouse(ledgerConfig) },
                   onChangePin = { oldPin, newPin, onDone ->
                     viewModel.changeTreasurerPin(oldPin, newPin, ledgerConfig, onDone)
                   },
@@ -395,6 +439,8 @@ fun MainBankingShell(
                   onSavePaymentInfo = viewModel::updatePaymentInfo,
                   onUpdateTreasurerManagement = viewModel::updateTreasurerManagement,
                   onSaveAppUpdateInfo = viewModel::updateAppUpdateInfo,
+                  onApproveAccessRequest = viewModel::approveAccessRequest,
+                  onRejectAccessRequest = viewModel::rejectAccessRequest,
                   onSignOutGoogle = handleGoogleSignOut,
                 )
             }

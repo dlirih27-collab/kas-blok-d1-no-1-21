@@ -58,11 +58,17 @@ service cloud.firestore {
       );
     }
 
+    function isDocApprovedResident(data) {
+      return isEmailVerified() &&
+             request.auth.uid in data.memberUids &&
+             request.auth.uid in data.get('houseOwnerUids', {}).values();
+    }
+
     function isLedgerMember(ledgerId) {
       return isSignedIn() && (
         isTreasurer(ledgerId) ||
         (exists(/databases/$(database)/documents/ledgers/$(ledgerId)) &&
-         request.auth.uid in ledgerDoc(ledgerId).memberUids)
+         isDocApprovedResident(ledgerDoc(ledgerId)))
       );
     }
 
@@ -75,8 +81,8 @@ service cloud.firestore {
                'title', 'monthlyFee', 'treasurerUid', 'treasurerEmail', 'treasurerName',
                'backupTreasurerEmails', 'backupTreasurerUids',
                'pinHash', 'pinSalt', 'pinConfigured', 'memberUids',
-               'residents', 'residentPhones', 'houseOwnerUids', 'phoneEditHouseId',
-               'paymentInfo', 'appUpdate', 'createdAt', 'updatedAt'
+               'residents', 'residentPhones', 'houseOwnerUids', 'houseOwnerEmails',
+               'phoneEditHouseId', 'paymentInfo', 'appUpdate', 'createdAt', 'updatedAt'
              ]) &&
              data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
              data.monthlyFee is int && data.monthlyFee > 0 && data.monthlyFee <= 10000000 &&
@@ -93,6 +99,7 @@ service cloud.firestore {
              data.residents is map && data.residents.keys().size() >= 1 && data.residents.keys().size() <= 30 &&
              (!('residentPhones' in data) || (data.residentPhones is map && data.residentPhones.keys().size() <= 30)) &&
              (!('houseOwnerUids' in data) || (data.houseOwnerUids is map && data.houseOwnerUids.keys().size() <= 30)) &&
+             (!('houseOwnerEmails' in data) || (data.houseOwnerEmails is map && data.houseOwnerEmails.keys().size() <= 30)) &&
              (!('phoneEditHouseId' in data) || (data.phoneEditHouseId is string && data.phoneEditHouseId.size() <= 16)) &&
              (!('paymentInfo' in data) || (data.paymentInfo is map && data.paymentInfo.keys().size() <= 8)) &&
              (!('appUpdate' in data) || (
@@ -197,44 +204,59 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidAccessRequest(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'requesterEmail', 'requesterName', 'requestedHouseId', 'status',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'requesterEmail', 'requesterName', 'requestedHouseId', 'status',
+               'approvedHouseId', 'reviewNote', 'reviewedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId == userId &&
+             data.requesterEmail is string && data.requesterEmail.size() >= 3 && data.requesterEmail.size() <= 160 &&
+             data.requesterName is string && data.requesterName.size() >= 2 && data.requesterName.size() <= 40 &&
+             data.requestedHouseId is string && data.requestedHouseId.matches('^D1-(0[1-9]|1[0-9]|2[01])$') &&
+             data.status is string && data.status in ['pending', 'approved', 'rejected'] &&
+             (!('approvedHouseId' in data) || (data.approvedHouseId is string && data.approvedHouseId.size() <= 16)) &&
+             (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 160)) &&
+             (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     match /ledgers/{ledgerId} {
-      // Allow get only if doc does not exist yet (for first-run check) or caller is member/treasurer/admin
+      // Unapproved users cannot read ledger data; Admin may check null on initial bootstrap
       allow get: if isValidId(ledgerId) && isSignedIn() && (
-        resource == null ||
-        request.auth.uid in existing().memberUids ||
-        isDocTreasurer(existing())
+        (resource == null && isAdmin()) ||
+        (resource != null && (isDocTreasurer(existing()) || isDocApprovedResident(existing())))
       );
 
-      // List strictly scoped to membership/treasurer/admin
+      // List strictly scoped to Bendahara/Admin or Bendahara-approved resident
       allow list: if isSignedIn() && (
-        request.auth.uid in existing().memberUids ||
-        isDocTreasurer(existing())
+        isDocTreasurer(existing()) ||
+        isDocApprovedResident(existing())
       );
 
-      // Initial ledger bootstrap by an authenticated user
+      // Initial ledger bootstrap restricted strictly to verified Admin
       allow create: if isValidId(ledgerId) &&
-                       isSignedIn() &&
+                       isAdmin() &&
                        isValidLedgerConfig(incoming()) &&
                        request.auth.uid in incoming().memberUids &&
                        (incoming().treasurerUid == '' || incoming().treasurerUid == request.auth.uid);
 
       allow update: if isValidId(ledgerId) &&
                        isSignedIn() &&
-                       isValidLedgerConfig(incoming()) &&
                        incoming().createdAt == existing().createdAt && (
-                         // Action A: Resident joins Blok D1 memberUids (can only add self)
+                         // Action C: Active treasurer, backup treasurer, or admin updates config/members/houses/paymentInfo/appUpdate
+                         isDocTreasurer(existing()) ||
+                         // Action B: First-time Bendahara claim restricted to verified Admin or listed backup treasurer
                          (
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
                            (
-                             (request.auth.uid in existing().memberUids && incoming().memberUids == existing().memberUids) ||
-                             (!(request.auth.uid in existing().memberUids) &&
-                              incoming().memberUids.size() == existing().memberUids.size() + 1 &&
-                              incoming().memberUids.hasAll(existing().memberUids) &&
-                              request.auth.uid in incoming().memberUids)
-                           )
-                         ) ||
-                         // Action B: First-time Bendahara claim when no PIN was configured yet
-                         (
+                             isAdmin() ||
+                             (isEmailVerified() && 'backupTreasurerEmails' in existing() &&
+                              request.auth.token.email.lower() in existing().backupTreasurerEmails)
+                           ) &&
                            existing().pinConfigured == false &&
                            existing().treasurerUid == '' &&
                            incoming().treasurerUid == request.auth.uid &&
@@ -247,39 +269,25 @@ service cloud.firestore {
                              'pinConfigured', 'memberUids', 'updatedAt'
                            ])
                          ) ||
-                         // Action C: Active treasurer, backup treasurer, or admin updates config/PIN/residents/paymentInfo
+                         // Action D: Approved resident updates ONLY the phone of THEIR OWN Bendahara-assigned house
                          (
-                           isDocTreasurer(existing()) &&
+                           isDocApprovedResident(existing()) &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'title', 'monthlyFee', 'treasurerUid', 'treasurerEmail', 'treasurerName',
-                             'backupTreasurerEmails', 'backupTreasurerUids',
-                             'pinHash', 'pinSalt', 'pinConfigured', 'memberUids',
-                             'residents', 'residentPhones', 'houseOwnerUids', 'phoneEditHouseId',
-                             'paymentInfo', 'appUpdate', 'updatedAt'
-                           ])
-                         ) ||
-                         // Action D: Verified Blok D1 resident updates ONLY their own claimed/unclaimed house phone
-                         (
-                           request.auth.uid in existing().memberUids &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'residentPhones', 'houseOwnerUids', 'phoneEditHouseId', 'updatedAt'
+                             'residentPhones', 'phoneEditHouseId', 'updatedAt'
                            ]) &&
                            'phoneEditHouseId' in incoming() &&
                            incoming().phoneEditHouseId in existing().residents.keys() &&
                            incoming().get('residentPhones', {}).diff(existing().get('residentPhones', {})).affectedKeys().hasOnly([incoming().phoneEditHouseId]) &&
-                           incoming().get('houseOwnerUids', {}).diff(existing().get('houseOwnerUids', {})).affectedKeys().hasOnly([incoming().phoneEditHouseId]) &&
-                           (
-                             !(incoming().phoneEditHouseId in existing().get('houseOwnerUids', {})) ||
-                             existing().houseOwnerUids[incoming().phoneEditHouseId] == request.auth.uid
-                           ) &&
-                           incoming().get('houseOwnerUids', {})[incoming().phoneEditHouseId] == request.auth.uid &&
+                           incoming().phoneEditHouseId in existing().get('houseOwnerUids', {}) &&
+                           existing().houseOwnerUids[incoming().phoneEditHouseId] == request.auth.uid &&
                            (
                              !(incoming().phoneEditHouseId in incoming().get('residentPhones', {})) ||
                              (incoming().residentPhones[incoming().phoneEditHouseId] is string &&
                               incoming().residentPhones[incoming().phoneEditHouseId].size() <= 20)
                            )
                          )
-                       );
+                       ) &&
+                       isValidLedgerConfig(incoming());
 
       allow delete: if false;
 
@@ -375,6 +383,53 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isValidId(userId) && isSignedIn() && request.auth.uid == userId;
+    }
+
+    match /accessRequests/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (
+        (isEmailVerified() && request.auth.uid == userId) ||
+        isTreasurer('blok-d1')
+      );
+      allow list: if isSignedIn() && isTreasurer('blok-d1');
+
+      allow create: if isValidId(userId) &&
+                       isEmailVerified() &&
+                       request.auth.uid == userId &&
+                       isValidAccessRequest(incoming(), userId) &&
+                       incoming().requesterEmail.lower() == request.auth.token.email.lower() &&
+                       incoming().status == 'pending' &&
+                       (!('approvedHouseId' in incoming()) || incoming().approvedHouseId == '') &&
+                       (!('reviewNote' in incoming()) || incoming().reviewNote == '') &&
+                       (!('reviewedBy' in incoming()) || incoming().reviewedBy == '');
+
+      allow update: if isValidId(userId) &&
+                       isSignedIn() &&
+                       isValidAccessRequest(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Resident updates/resubmits own request back to pending
+                         (
+                           isEmailVerified() &&
+                           request.auth.uid == userId &&
+                           incoming().requesterEmail.lower() == request.auth.token.email.lower() &&
+                           incoming().status == 'pending' &&
+                           (!('approvedHouseId' in incoming()) || incoming().approvedHouseId == '') &&
+                           (!('reviewNote' in incoming()) || incoming().reviewNote == '') &&
+                           (!('reviewedBy' in incoming()) || incoming().reviewedBy == '')
+                         ) ||
+                         // Bendahara approves or rejects resident request
+                         (
+                           isTreasurer('blok-d1') &&
+                           incoming().requesterEmail == existing().requesterEmail &&
+                           incoming().status in ['approved', 'rejected'] &&
+                           incoming().reviewedBy == request.auth.uid
+                         )
+                       );
+
+      allow delete: if isValidId(userId) && isSignedIn() && (
+        request.auth.uid == userId ||
+        isTreasurer('blok-d1')
+      );
     }
   }
 }

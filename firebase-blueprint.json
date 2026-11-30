@@ -19,6 +19,7 @@
         "residents": { "type": "object", "description": "Map of houseId (D1-01..D1-21) to resident display name." },
         "residentPhones": { "type": "object", "description": "Map of houseId (D1-01..D1-21) to resident phone number." },
         "houseOwnerUids": { "type": "object", "description": "Map of houseId (D1-01..D1-21) to verified owner Google UID." },
+        "houseOwnerEmails": { "type": "object", "description": "Map of houseId (D1-01..D1-21) to verified owner Google email." },
         "phoneEditHouseId": { "type": "string", "description": "Most recent houseId edited via resident self-service." },
         "paymentInfo": { "type": "object", "description": "Bank/e-wallet/QRIS payment configuration for dues transfers." },
         "appUpdate": { "type": "object", "description": "Latest app release metadata (versionCode, versionName, downloadUrl, releaseNotes)." },
@@ -142,6 +143,32 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "Resident Google account request to join Blok D1 and bind to a specific house pending Bendahara approval.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Requester Firebase Auth UID." },
+        "requesterEmail": { "type": "string", "description": "Verified Google email address of the requester." },
+        "requesterName": { "type": "string", "description": "Display name entered by the requester." },
+        "requestedHouseId": { "type": "string", "description": "Requested Blok D1 house ID (D1-01..D1-21)." },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Approval state managed by Bendahara." },
+        "approvedHouseId": { "type": "string", "description": "House ID assigned upon approval." },
+        "reviewNote": { "type": "string", "description": "Optional note from Bendahara." },
+        "reviewedBy": { "type": "string", "description": "UID of the Bendahara who reviewed the request." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": [
+        "userId",
+        "requesterEmail",
+        "requesterName",
+        "requestedHouseId",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -168,6 +195,10 @@
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserSessionProfile" },
       "description": "Authenticated user's selected Blok D1 house and role."
+    },
+    "/accessRequests/{userId}": {
+      "schema": { "$ref": "#/entities/AccessRequest" },
+      "description": "Pending and reviewed resident house-binding requests waiting for Bendahara approval."
     }
   }
 }

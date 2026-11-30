@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.AccessRequest
 import com.example.data.BlockAnnouncement
 import com.example.data.BlokD1Directory
 import com.example.data.CashTransaction
@@ -43,6 +44,7 @@ import com.example.data.MonthlyTransactionsDoc
 import com.example.data.PaymentInfo
 import com.example.data.SessionRole
 import com.example.data.YearlyLedgerSummary
+import com.example.ui.components.AccessRequestsManagementDialog
 import com.example.ui.components.AnnouncementsSection
 import com.example.ui.components.AppUpdateBannerCard
 import com.example.ui.components.BankingHeroBalanceCard
@@ -50,6 +52,7 @@ import com.example.ui.components.EditPaymentInfoDialog
 import com.example.ui.components.MonthYearSelectorBar
 import com.example.ui.components.MonthlyCashflowBarChart
 import com.example.ui.components.PaymentInfoCard
+import com.example.ui.components.PendingAccessRequestsBannerCard
 import com.example.ui.components.QrisPreviewDialog
 import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.TransactionItemCard
@@ -65,10 +68,12 @@ fun DashboardTab(
   yearSummary: YearlyLedgerSummary,
   monthDoc: MonthlyTransactionsDoc,
   announcements: List<BlockAnnouncement>,
+  pendingAccessRequests: List<AccessRequest>,
   qrisBase64: String?,
   selectedYear: Int,
   selectedMonth: Int,
   sessionRole: SessionRole,
+  canSwitchRole: Boolean,
   isMutating: Boolean,
   onYearChange: (Int) -> Unit,
   onMonthChange: (Int) -> Unit,
@@ -88,6 +93,13 @@ fun DashboardTab(
     onDone: (Result<Unit>) -> Unit,
   ) -> Unit,
   onDeleteAnnouncement: (String) -> Unit,
+  onApproveAccessRequest: (
+    request: AccessRequest,
+    targetHouseId: String,
+    useRequesterName: Boolean,
+    onDone: (Result<Unit>) -> Unit,
+  ) -> Unit,
+  onRejectAccessRequest: (request: AccessRequest, reason: String, onDone: (Result<Unit>) -> Unit) -> Unit,
   updateBannerDismissed: Boolean,
   onDismissUpdateBanner: () -> Unit,
 ) {
@@ -100,6 +112,7 @@ fun DashboardTab(
 
   var showQrisPreview by remember { mutableStateOf(false) }
   var showEditPaymentDialog by remember { mutableStateOf(false) }
+  var showAccessApprovalDialog by remember { mutableStateOf(false) }
 
   LazyColumn(
     modifier = Modifier.fillMaxSize().testTag("dashboard_tab"),
@@ -115,6 +128,7 @@ fun DashboardTab(
         selectedMonth = selectedMonth,
         selectedYear = selectedYear,
         sessionRole = sessionRole,
+        canSwitchRole = canSwitchRole,
         onShareClick = onShareClick,
         onSwitchRoleClick = onSwitchRoleClick,
       )
@@ -126,6 +140,15 @@ fun DashboardTab(
         visible = !updateBannerDismissed,
         onDismissForSession = onDismissUpdateBanner,
       )
+    }
+
+    if (isBendahara && pendingAccessRequests.isNotEmpty()) {
+      item {
+        PendingAccessRequestsBannerCard(
+          pendingRequests = pendingAccessRequests,
+          onOpenApprovalDialog = { showAccessApprovalDialog = true },
+        )
+      }
     }
 
     if (sessionRole is SessionRole.Warga) {
@@ -353,6 +376,17 @@ fun DashboardTab(
       isMutating = isMutating,
       onSave = onSavePaymentInfo,
       onDismiss = { showEditPaymentDialog = false },
+    )
+  }
+
+  if (showAccessApprovalDialog && isBendahara) {
+    AccessRequestsManagementDialog(
+      pendingRequests = pendingAccessRequests,
+      ledgerConfig = ledgerConfig,
+      isMutating = isMutating,
+      onApprove = onApproveAccessRequest,
+      onReject = onRejectAccessRequest,
+      onDismiss = { showAccessApprovalDialog = false },
     )
   }
 }

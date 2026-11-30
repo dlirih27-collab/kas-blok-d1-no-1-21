@@ -9,13 +9,18 @@ const fs = require("node:fs");
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const LEDGER_ID = "blok-d1";
+const ADMIN_UID = "admin_uid_0";
+const ADMIN_EMAIL = "dlirih27@gmail.com";
 const TREASURER_UID = "treasurer_uid_1";
+const TREASURER_EMAIL = "bendahara@example.com";
 const BACKUP_UID = "backup_uid_1";
 const BACKUP_EMAIL = "cadangan@example.com";
 const WARGA_UID = "warga_uid_2";
+const WARGA_EMAIL = "warga5@example.com";
 const WARGA2_UID = "warga2_uid_4";
+const WARGA2_EMAIL = "warga8@example.com";
 const OUTSIDER_UID = "outsider_uid_3";
-const ADMIN_EMAIL = "dlirih27@gmail.com";
+const OUTSIDER_EMAIL = "outsider@example.com";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -53,6 +58,15 @@ function pastDate(msOffset = 5000) {
   return new Date(Date.now() - msOffset);
 }
 
+function authedDb(uid, email, emailVerified = true) {
+  return testEnv
+    .authenticatedContext(uid, {
+      email,
+      email_verified: emailVerified,
+    })
+    .firestore();
+}
+
 before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
   testEnv = await initializeTestEnvironment({
@@ -77,7 +91,7 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated user cannot read or write any ledger, year, month, receipt, announcement, or user profile", async () => {
+test("Unauthenticated user cannot read or write any collection including accessRequests", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(unauthDb.collection("ledgers").doc(LEDGER_ID).get());
   await assertFails(unauthDb.collection("ledgers").get());
@@ -91,30 +105,123 @@ test("Unauthenticated user cannot read or write any ledger, year, month, receipt
     unauthDb.collection("ledgers").doc(LEDGER_ID).collection("announcements").get()
   );
   await assertFails(unauthDb.collection("users").doc(WARGA_UID).get());
+  await assertFails(unauthDb.collection("accessRequests").doc(WARGA_UID).get());
+  await assertFails(unauthDb.collection("accessRequests").get());
 });
 
-test("Treasurer bootstrap, Warga self-join, owner-locked phone editing, and Warga read-only enforcement", async () => {
-  const treasurerDb = testEnv.authenticatedContext(TREASURER_UID).firestore();
-  const wargaDb = testEnv.authenticatedContext(WARGA_UID).firestore();
-  const warga2Db = testEnv.authenticatedContext(WARGA2_UID).firestore();
-  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
-
+test("Only Admin can bootstrap ledger, and non-treasurers cannot self-join or claim Bendahara", async () => {
+  const adminDb = authedDb(ADMIN_UID, ADMIN_EMAIL);
+  const wargaDb = authedDb(WARGA_UID, WARGA_EMAIL);
+  const outsiderDb = authedDb(OUTSIDER_UID, OUTSIDER_EMAIL);
   const created = pastDate(10000);
 
-  await assertSucceeds(
-    treasurerDb
+  // Non-admin CANNOT create ledger or read uncreated ledger
+  await assertFails(wargaDb.collection("ledgers").doc(LEDGER_ID).get());
+  await assertFails(
+    wargaDb
       .collection("ledgers")
       .doc(LEDGER_ID)
       .set({
         title: "Kas Warga Blok D1",
         monthlyFee: 10000,
-        treasurerUid: TREASURER_UID,
-        treasurerEmail: "bendahara@example.com",
+        treasurerUid: "",
+        pinHash: "",
+        pinSalt: "",
+        pinConfigured: false,
+        memberUids: [WARGA_UID],
+        residents: DEFAULT_RESIDENTS,
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // Admin CAN create initial ledger
+  await assertSucceeds(
+    adminDb
+      .collection("ledgers")
+      .doc(LEDGER_ID)
+      .set({
+        title: "Kas Warga Blok D1",
+        monthlyFee: 10000,
+        treasurerUid: "",
+        treasurerEmail: ADMIN_EMAIL,
+        backupTreasurerEmails: [BACKUP_EMAIL],
+        pinHash: "",
+        pinSalt: "",
+        pinConfigured: false,
+        memberUids: [ADMIN_UID],
+        residents: DEFAULT_RESIDENTS,
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // Non-treasurer CANNOT self-join memberUids
+  await assertFails(
+    wargaDb
+      .collection("ledgers")
+      .doc(LEDGER_ID)
+      .update({
+        memberUids: [ADMIN_UID, WARGA_UID],
+        updatedAt: pastDate(4000),
+      })
+  );
+
+  // Outsider CANNOT claim first-time Bendahara (Action B)
+  await assertFails(
+    outsiderDb
+      .collection("ledgers")
+      .doc(LEDGER_ID)
+      .update({
+        treasurerUid: OUTSIDER_UID,
+        treasurerEmail: OUTSIDER_EMAIL,
+        pinHash: VALID_PIN_HASH,
+        pinSalt: VALID_PIN_SALT,
+        pinConfigured: true,
+        memberUids: [ADMIN_UID, OUTSIDER_UID],
+        updatedAt: pastDate(3000),
+      })
+  );
+
+  // Listed backup treasurer CAN claim first-time Bendahara
+  const backupDb = authedDb(BACKUP_UID, BACKUP_EMAIL);
+  await assertSucceeds(
+    backupDb
+      .collection("ledgers")
+      .doc(LEDGER_ID)
+      .update({
+        treasurerUid: BACKUP_UID,
+        treasurerEmail: BACKUP_EMAIL,
+        pinHash: VALID_PIN_HASH,
+        pinSalt: VALID_PIN_SALT,
+        pinConfigured: true,
+        memberUids: [ADMIN_UID, BACKUP_UID],
+        updatedAt: pastDate(2000),
+      })
+  );
+});
+
+test("AccessRequest approval workflow, strict unapproved read block, and owner-bound phone editing", async () => {
+  const adminDb = authedDb(ADMIN_UID, ADMIN_EMAIL);
+  const wargaDb = authedDb(WARGA_UID, WARGA_EMAIL);
+  const warga2Db = authedDb(WARGA2_UID, WARGA2_EMAIL);
+  const outsiderDb = authedDb(OUTSIDER_UID, OUTSIDER_EMAIL);
+  const created = pastDate(10000);
+
+  await assertSucceeds(
+    adminDb
+      .collection("ledgers")
+      .doc(LEDGER_ID)
+      .set({
+        title: "Kas Warga Blok D1",
+        monthlyFee: 10000,
+        treasurerUid: ADMIN_UID,
+        treasurerEmail: ADMIN_EMAIL,
         treasurerName: "Bendahara D1",
         pinHash: VALID_PIN_HASH,
         pinSalt: VALID_PIN_SALT,
         pinConfigured: true,
-        memberUids: [TREASURER_UID],
+        memberUids: [ADMIN_UID],
         residents: DEFAULT_RESIDENTS,
         createdAt: created,
         updatedAt: created,
@@ -122,7 +229,7 @@ test("Treasurer bootstrap, Warga self-join, owner-locked phone editing, and Warg
   );
 
   await assertSucceeds(
-    treasurerDb
+    adminDb
       .collection("ledgers")
       .doc(LEDGER_ID)
       .collection("years")
@@ -137,65 +244,162 @@ test("Treasurer bootstrap, Warga self-join, owner-locked phone editing, and Warg
         totalDuesIncome: 10000,
         totalOtherIncome: 0,
         totalExpense: 0,
-        updatedBy: TREASURER_UID,
+        updatedBy: ADMIN_UID,
         createdAt: created,
         updatedAt: created,
       })
   );
 
+  // Unapproved warga CANNOT read ledger, years, or list accessRequests
+  await assertFails(wargaDb.collection("ledgers").doc(LEDGER_ID).get());
+  await assertFails(
+    wargaDb.collection("ledgers").doc(LEDGER_ID).collection("years").doc("2026").get()
+  );
+  await assertFails(wargaDb.collection("accessRequests").get());
+
+  // Unapproved warga CANNOT self-approve an accessRequest or use invalid house ID
+  await assertFails(
+    wargaDb
+      .collection("accessRequests")
+      .doc(WARGA_UID)
+      .set({
+        userId: WARGA_UID,
+        requesterEmail: WARGA_EMAIL,
+        requesterName: "Vero",
+        requestedHouseId: "D1-05",
+        status: "approved",
+        createdAt: pastDate(5000),
+        updatedAt: pastDate(5000),
+      })
+  );
+  await assertFails(
+    wargaDb
+      .collection("accessRequests")
+      .doc(WARGA_UID)
+      .set({
+        userId: WARGA_UID,
+        requesterEmail: WARGA_EMAIL,
+        requesterName: "Vero",
+        requestedHouseId: "D1-99",
+        status: "pending",
+        createdAt: pastDate(5000),
+        updatedAt: pastDate(5000),
+      })
+  );
+
+  // Resident submits valid pending access request
   await assertSucceeds(
-    treasurerDb
+    wargaDb
+      .collection("accessRequests")
+      .doc(WARGA_UID)
+      .set({
+        userId: WARGA_UID,
+        requesterEmail: WARGA_EMAIL,
+        requesterName: "Vero",
+        requestedHouseId: "D1-05",
+        status: "pending",
+        createdAt: pastDate(5000),
+        updatedAt: pastDate(5000),
+      })
+  );
+
+  // Resident CANNOT read someone else's access request
+  await assertFails(outsiderDb.collection("accessRequests").doc(WARGA_UID).get());
+
+  // Resident CANNOT self-promote pending -> approved
+  await assertFails(
+    wargaDb
+      .collection("accessRequests")
+      .doc(WARGA_UID)
+      .update({
+        status: "approved",
+        reviewedBy: WARGA_UID,
+        updatedAt: pastDate(3000),
+      })
+  );
+
+  // Admin/Bendahara lists requests and approves WARGA_UID for D1-05 and WARGA2_UID for D1-08
+  await assertSucceeds(adminDb.collection("accessRequests").get());
+  await assertSucceeds(
+    adminDb
       .collection("ledgers")
       .doc(LEDGER_ID)
-      .collection("months")
-      .doc("2026-11")
-      .set({
-        monthKey: "2026-11",
-        year: 2026,
-        month: 11,
-        transactions: [
-          {
-            txId: "tx_1",
-            type: "DUES",
-            category: "Iuran Warga",
-            amount: 10000,
-            houseId: "D1-01",
-            residentName: "Loyo",
-            note: "Iuran Nov 2026",
-            dateMillis: Date.now() - 2000,
-            createdBy: TREASURER_UID,
-          },
-        ],
-        updatedBy: TREASURER_UID,
-        createdAt: created,
-        updatedAt: created,
+      .update({
+        memberUids: [ADMIN_UID, WARGA_UID, WARGA2_UID],
+        houseOwnerUids: { "D1-05": WARGA_UID, "D1-08": WARGA2_UID },
+        houseOwnerEmails: { "D1-05": WARGA_EMAIL, "D1-08": WARGA2_EMAIL },
+        updatedAt: pastDate(3500),
+      })
+  );
+  await assertSucceeds(
+    adminDb
+      .collection("accessRequests")
+      .doc(WARGA_UID)
+      .update({
+        status: "approved",
+        approvedHouseId: "D1-05",
+        reviewNote: "",
+        reviewedBy: ADMIN_UID,
+        updatedAt: pastDate(3400),
       })
   );
 
-  // Non-member blocked
-  await assertFails(wargaDb.collection("ledgers").doc(LEDGER_ID).get());
+  // Now approved WARGA_UID CAN read ledger & year summary
+  await assertSucceeds(wargaDb.collection("ledgers").doc(LEDGER_ID).get());
+  await assertSucceeds(
+    wargaDb.collection("ledgers").doc(LEDGER_ID).collection("years").doc("2026").get()
+  );
 
-  // Warga self-joins
+  // Approved WARGA_UID CAN update ONLY their assigned house (D1-05) phone
   await assertSucceeds(
     wargaDb
       .collection("ledgers")
       .doc(LEDGER_ID)
       .update({
-        memberUids: [TREASURER_UID, WARGA_UID],
-        updatedAt: pastDate(4000),
+        residentPhones: { "D1-05": "081234567890" },
+        phoneEditHouseId: "D1-05",
+        updatedAt: pastDate(3000),
       })
   );
-  await assertSucceeds(
+
+  // Approved WARGA_UID CANNOT edit an UNCLAIMED house (D1-01) phone!
+  await assertFails(
+    wargaDb
+      .collection("ledgers")
+      .doc(LEDGER_ID)
+      .update({
+        residentPhones: { "D1-05": "081234567890", "D1-01": "08999999999" },
+        phoneEditHouseId: "D1-01",
+        updatedAt: pastDate(2500),
+      })
+  );
+
+  // Approved WARGA_UID CANNOT tamper with houseOwnerUids
+  await assertFails(
+    wargaDb
+      .collection("ledgers")
+      .doc(LEDGER_ID)
+      .update({
+        residentPhones: { "D1-01": "08999999999" },
+        houseOwnerUids: { "D1-05": WARGA_UID, "D1-01": WARGA_UID },
+        phoneEditHouseId: "D1-01",
+        updatedAt: pastDate(2400),
+      })
+  );
+
+  // Another approved resident (WARGA2_UID) CANNOT edit WARGA_UID's D1-05 phone
+  await assertFails(
     warga2Db
       .collection("ledgers")
       .doc(LEDGER_ID)
       .update({
-        memberUids: [TREASURER_UID, WARGA_UID, WARGA2_UID],
-        updatedAt: pastDate(3500),
+        residentPhones: { "D1-05": "080000000000" },
+        phoneEditHouseId: "D1-05",
+        updatedAt: pastDate(2000),
       })
   );
 
-  // Warga CANNOT modify years/months/treasurerUid
+  // Approved resident CANNOT edit kas data, years, or config
   await assertFails(
     wargaDb
       .collection("ledgers")
@@ -218,93 +422,51 @@ test("Treasurer bootstrap, Warga self-join, owner-locked phone editing, and Warg
       })
   );
 
-  // Warga claims & updates their OWN unclaimed house D1-05 phone
+  // Legacy UID inside memberUids WITHOUT houseOwnerUids entry is STILL blocked!
   await assertSucceeds(
-    wargaDb
+    adminDb
       .collection("ledgers")
       .doc(LEDGER_ID)
       .update({
-        residentPhones: { "D1-05": "081234567890" },
-        houseOwnerUids: { "D1-05": WARGA_UID },
-        phoneEditHouseId: "D1-05",
-        updatedAt: pastDate(3000),
-      })
-  );
-
-  // Warga CANNOT claim D1-05 while simultaneously overwriting D1-01 phone
-  await assertFails(
-    wargaDb
-      .collection("ledgers")
-      .doc(LEDGER_ID)
-      .update({
-        residentPhones: { "D1-05": "081234567890", "D1-01": "08999999999" },
-        houseOwnerUids: { "D1-05": WARGA_UID },
-        phoneEditHouseId: "D1-05",
-        updatedAt: pastDate(2500),
-      })
-  );
-
-  // Another resident (WARGA2_UID) CANNOT overwrite already-claimed D1-05 phone
-  await assertFails(
-    warga2Db
-      .collection("ledgers")
-      .doc(LEDGER_ID)
-      .update({
-        residentPhones: { "D1-05": "080000000000" },
-        houseOwnerUids: { "D1-05": WARGA2_UID },
-        phoneEditHouseId: "D1-05",
-        updatedAt: pastDate(2000),
-      })
-  );
-
-  // Original owner WARGA_UID CAN update their own D1-05 phone again
-  await assertSucceeds(
-    wargaDb
-      .collection("ledgers")
-      .doc(LEDGER_ID)
-      .update({
-        residentPhones: { "D1-05": "081299998888" },
-        houseOwnerUids: { "D1-05": WARGA_UID },
-        phoneEditHouseId: "D1-05",
+        memberUids: [ADMIN_UID, WARGA_UID, WARGA2_UID, OUTSIDER_UID],
         updatedAt: pastDate(1500),
       })
   );
-
-  // Outsider still blocked
   await assertFails(outsiderDb.collection("ledgers").doc(LEDGER_ID).get());
 });
 
-test("Backup treasurer access, receipts, and announcements enforcement", async () => {
-  const treasurerDb = testEnv.authenticatedContext(TREASURER_UID).firestore();
-  const backupDb = testEnv
-    .authenticatedContext(BACKUP_UID, {
-      email: BACKUP_EMAIL,
-      email_verified: true,
-    })
-    .firestore();
-  const wargaDb = testEnv.authenticatedContext(WARGA_UID).firestore();
+test("Backup treasurer access, receipts, announcements, and appUpdate enforcement", async () => {
+  const adminDb = authedDb(ADMIN_UID, ADMIN_EMAIL);
+  const backupDb = authedDb(BACKUP_UID, BACKUP_EMAIL);
+  const wargaDb = authedDb(WARGA_UID, WARGA_EMAIL);
+  const unverifiedWargaDb = authedDb(WARGA_UID, WARGA_EMAIL, false);
   const created = pastDate(10000);
 
   await assertSucceeds(
-    treasurerDb
+    adminDb
       .collection("ledgers")
       .doc(LEDGER_ID)
       .set({
         title: "Kas Warga Blok D1",
         monthlyFee: 10000,
-        treasurerUid: TREASURER_UID,
-        treasurerEmail: "bendahara@example.com",
+        treasurerUid: ADMIN_UID,
+        treasurerEmail: ADMIN_EMAIL,
         backupTreasurerEmails: [BACKUP_EMAIL],
         backupTreasurerUids: [],
         pinHash: VALID_PIN_HASH,
         pinSalt: VALID_PIN_SALT,
         pinConfigured: true,
-        memberUids: [TREASURER_UID, WARGA_UID],
+        memberUids: [ADMIN_UID, WARGA_UID],
+        houseOwnerUids: { "D1-05": WARGA_UID },
+        houseOwnerEmails: { "D1-05": WARGA_EMAIL },
         residents: DEFAULT_RESIDENTS,
         createdAt: created,
         updatedAt: created,
       })
   );
+
+  // Unverified email resident blocked
+  await assertFails(unverifiedWargaDb.collection("ledgers").doc(LEDGER_ID).get());
 
   // Backup treasurer can publish announcement and upload receipt
   await assertSucceeds(
@@ -341,7 +503,7 @@ test("Backup treasurer access, receipts, and announcements enforcement", async (
       })
   );
 
-  // Warga can read announcements & receipts (get only)
+  // Approved warga can read announcements & receipts (get only)
   await assertSucceeds(
     wargaDb.collection("ledgers").doc(LEDGER_ID).collection("announcements").get()
   );
@@ -382,10 +544,10 @@ test("Backup treasurer access, receipts, and announcements enforcement", async (
       .doc(LEDGER_ID)
       .update({
         appUpdate: {
-          latestVersionCode: 2,
-          latestVersionName: "1.1",
+          latestVersionCode: 3,
+          latestVersionName: "1.2",
           downloadUrl: "https://drive.google.com/file/d/abc123/view",
-          releaseNotes: "Deteksi versi baru otomatis.",
+          releaseNotes: "Login warga terverifikasi email dan persetujuan Bendahara.",
           updatedAtMillis: Date.now(),
         },
         updatedAt: pastDate(900),
@@ -399,8 +561,8 @@ test("Backup treasurer access, receipts, and announcements enforcement", async (
       .doc(LEDGER_ID)
       .update({
         appUpdate: {
-          latestVersionCode: 2,
-          latestVersionName: "1.1",
+          latestVersionCode: 3,
+          latestVersionName: "1.2",
           downloadUrl: "http://insecure.example.com/app.apk",
           releaseNotes: "Bad URL",
           updatedAtMillis: Date.now(),
@@ -427,58 +589,6 @@ test("Backup treasurer access, receipts, and announcements enforcement", async (
   );
 });
 
-test("First-time Bendahara claim when ledger bootstrapped by Warga first", async () => {
-  const wargaDb = testEnv.authenticatedContext(WARGA_UID).firestore();
-  const treasurerDb = testEnv.authenticatedContext(TREASURER_UID).firestore();
-  const created = pastDate(10000);
-
-  await assertSucceeds(
-    wargaDb
-      .collection("ledgers")
-      .doc(LEDGER_ID)
-      .set({
-        title: "Kas Warga Blok D1",
-        monthlyFee: 10000,
-        treasurerUid: "",
-        pinHash: "",
-        pinSalt: "",
-        pinConfigured: false,
-        memberUids: [WARGA_UID],
-        residents: DEFAULT_RESIDENTS,
-        createdAt: created,
-        updatedAt: created,
-      })
-  );
-
-  await assertSucceeds(
-    treasurerDb
-      .collection("ledgers")
-      .doc(LEDGER_ID)
-      .update({
-        treasurerUid: TREASURER_UID,
-        treasurerEmail: "bendahara@example.com",
-        pinHash: VALID_PIN_HASH,
-        pinSalt: VALID_PIN_SALT,
-        pinConfigured: true,
-        memberUids: [WARGA_UID, TREASURER_UID],
-        updatedAt: pastDate(1000),
-      })
-  );
-
-  await assertFails(
-    wargaDb
-      .collection("ledgers")
-      .doc(LEDGER_ID)
-      .update({
-        treasurerUid: WARGA_UID,
-        pinHash: VALID_PIN_HASH,
-        pinSalt: VALID_PIN_SALT,
-        pinConfigured: true,
-        updatedAt: pastDate(500),
-      })
-  );
-});
-
 test("Admin email spoofing blocked when email_verified is false; verified admin allowed", async () => {
   await testEnv.withSecurityRulesDisabled(async (context) => {
     await context
@@ -499,26 +609,16 @@ test("Admin email spoofing blocked when email_verified is false; verified admin 
       });
   });
 
-  const spoofedAdminDb = testEnv
-    .authenticatedContext("spoof_uid", {
-      email: ADMIN_EMAIL,
-      email_verified: false,
-    })
-    .firestore();
+  const spoofedAdminDb = authedDb("spoof_uid", ADMIN_EMAIL, false);
   await assertFails(spoofedAdminDb.collection("ledgers").doc(LEDGER_ID).get());
 
-  const realAdminDb = testEnv
-    .authenticatedContext("real_admin_uid", {
-      email: ADMIN_EMAIL,
-      email_verified: true,
-    })
-    .firestore();
+  const realAdminDb = authedDb("real_admin_uid", ADMIN_EMAIL, true);
   await assertSucceeds(realAdminDb.collection("ledgers").doc(LEDGER_ID).get());
 });
 
 test("User session profile strict owner isolation and timestamp checks", async () => {
-  const wargaDb = testEnv.authenticatedContext(WARGA_UID).firestore();
-  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  const wargaDb = authedDb(WARGA_UID, WARGA_EMAIL);
+  const outsiderDb = authedDb(OUTSIDER_UID, OUTSIDER_EMAIL);
 
   await assertSucceeds(
     wargaDb

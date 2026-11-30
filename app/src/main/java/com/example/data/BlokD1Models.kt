@@ -101,6 +101,11 @@ sealed interface UiState<out T> {
   data class Error(val message: String) : UiState<Nothing>
 }
 
+sealed interface AccessCheckResult {
+  data class Granted(val ledgerConfig: LedgerConfig) : AccessCheckResult
+  data object PendingApproval : AccessCheckResult
+}
+
 data class PaymentInfo(
   val bankName: String = "",
   val accountNumber: String = "",
@@ -194,6 +199,7 @@ data class LedgerConfig(
   val residents: Map<String, String> = BlokD1Directory.defaultResidentMap,
   val residentPhones: Map<String, String> = emptyMap(),
   val houseOwnerUids: Map<String, String> = emptyMap(),
+  val houseOwnerEmails: Map<String, String> = emptyMap(),
   val phoneEditHouseId: String = "",
   val paymentInfo: Map<String, Any?> = emptyMap(),
   val appUpdate: Map<String, Any?> = emptyMap(),
@@ -209,9 +215,15 @@ data class LedgerConfig(
 
   fun ownerUidFor(houseId: String): String = houseOwnerUids[houseId].orEmpty()
 
+  fun ownerEmailFor(houseId: String): String = houseOwnerEmails[houseId].orEmpty()
+
+  fun ownedHouseIdFor(uid: String): String? =
+    if (uid.isBlank()) null
+    else houseOwnerUids.entries.firstOrNull { it.value == uid }?.key
+
   fun canResidentEditHousePhone(houseId: String, uid: String): Boolean {
     val owner = ownerUidFor(houseId)
-    return owner.isEmpty() || owner == uid
+    return uid.isNotBlank() && owner == uid
   }
 
   fun parsedPaymentInfo(): PaymentInfo = PaymentInfo.fromMap(paymentInfo)
@@ -365,6 +377,26 @@ data class UserSessionProfile(
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
+
+@Keep
+@IgnoreExtraProperties
+data class AccessRequest(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val requesterEmail: String = "",
+  val requesterName: String = "",
+  val requestedHouseId: String = "",
+  val status: String = "pending",
+  val approvedHouseId: String = "",
+  val reviewNote: String = "",
+  val reviewedBy: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  val isPending: Boolean get() = status == "pending"
+  val isApproved: Boolean get() = status == "approved"
+  val isRejected: Boolean get() = status == "rejected"
+}
 
 object PinSecurity {
   private val secureRandom = SecureRandom()

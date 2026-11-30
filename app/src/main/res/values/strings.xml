@@ -2,7 +2,7 @@
     <string name="app_name">Kas Blok D1</string>
     <string name="tagline_subtitle">Buku Kas Digital Warga Blok D1 No. 1–21</string>
     <string name="google_sign_in_cta">Masuk dengan Google</string>
-    <string name="google_sign_in_desc">Verifikasi akun Google diperlukan untuk sinkronisasi data kas secara real-time. Setelah terverifikasi, pilih nomor rumah Anda atau masuk sebagai Bendahara.</string>
+    <string name="google_sign_in_desc">Masuk dengan akun Google Anda untuk verifikasi warga Blok D1. Warga baru dapat memilih nomor rumah dan menunggu persetujuan Bendahara sebelum mengakses data kas.</string>
     <string name="tab_summary">Ringkasan</string>
     <string name="tab_dues">Iuran</string>
     <string name="tab_transactions">Mutasi</string>

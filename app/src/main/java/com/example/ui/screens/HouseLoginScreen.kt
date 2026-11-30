@@ -83,7 +83,13 @@ fun HouseLoginScreen(
   onResetPinByAuthorizedAccount: (newPin: String, onDone: (Result<Unit>) -> Unit) -> Unit,
   onSignOutGoogle: () -> Unit,
 ) {
-  var selectedTab by remember { mutableIntStateOf(0) } // 0 = Warga, 1 = Bendahara
+  val isAuthorizedTreasurer =
+    ledgerConfig.isUserAuthorizedTreasurer(currentUserId, userEmail)
+  val ownedHouseId = ledgerConfig.ownedHouseIdFor(currentUserId)
+
+  var selectedTab by remember(isAuthorizedTreasurer) {
+    mutableIntStateOf(if (isAuthorizedTreasurer) 1 else 0)
+  } // 0 = Pratinjau Warga, 1 = Bendahara
   var searchQuery by remember { mutableStateOf("") }
 
   var pinInput by remember { mutableStateOf("") }
@@ -91,13 +97,17 @@ fun HouseLoginScreen(
   var pinError by remember { mutableStateOf<String?>(null) }
   var showForgotPinDialog by remember { mutableStateOf(false) }
 
-  val canResetPinHere =
-    ledgerConfig.pinConfigured &&
-      ledgerConfig.isUserAuthorizedTreasurer(currentUserId, userEmail)
+  val canResetPinHere = ledgerConfig.pinConfigured && isAuthorizedTreasurer
 
-  val residents = remember(ledgerConfig, searchQuery) {
+  val residents = remember(ledgerConfig, searchQuery, isAuthorizedTreasurer, ownedHouseId) {
     val q = searchQuery.trim().lowercase()
-    ledgerConfig.orderedResidents().filter { (houseId, name) ->
+    val base =
+      if (isAuthorizedTreasurer) {
+        ledgerConfig.orderedResidents()
+      } else {
+        ledgerConfig.orderedResidents().filter { it.first == ownedHouseId }
+      }
+    base.filter { (houseId, name) ->
       q.isEmpty() || houseId.lowercase().contains(q) || name.lowercase().contains(q)
     }
   }
@@ -151,7 +161,7 @@ fun HouseLoginScreen(
             Text(
               text =
                 if (userEmail != null) "Terhubung: $userEmail"
-                else "Pilih nomor rumah atau masuk sebagai Bendahara",
+                else "Akun Google Terverifikasi",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1,
@@ -171,36 +181,38 @@ fun HouseLoginScreen(
         }
       }
 
-      // Role selector tabs
-      Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
-      ) {
-        TabRow(
-          selectedTabIndex = selectedTab,
-          containerColor = MaterialTheme.colorScheme.surface,
+      if (isAuthorizedTreasurer) {
+        // Role selector tabs (Bendahara / Pratinjau Warga)
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = MaterialTheme.colorScheme.surface,
+          modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
         ) {
-          Tab(
-            selected = selectedTab == 0,
-            onClick = {
-              selectedTab = 0
-              pinError = null
-            },
-            text = { Text("Warga (Lihat Saja)") },
-            icon = { Icon(Icons.Default.Home, contentDescription = null, modifier = Modifier.size(18.dp)) },
-            modifier = Modifier.testTag("tab_login_warga"),
-          )
-          Tab(
-            selected = selectedTab == 1,
-            onClick = {
-              selectedTab = 1
-              pinError = null
-            },
-            text = { Text("Bendahara (PIN)") },
-            icon = { Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp)) },
-            modifier = Modifier.testTag("tab_login_bendahara"),
-          )
+          TabRow(
+            selectedTabIndex = selectedTab,
+            containerColor = MaterialTheme.colorScheme.surface,
+          ) {
+            Tab(
+              selected = selectedTab == 0,
+              onClick = {
+                selectedTab = 0
+                pinError = null
+              },
+              text = { Text("Pratinjau Warga") },
+              icon = { Icon(Icons.Default.Home, contentDescription = null, modifier = Modifier.size(18.dp)) },
+              modifier = Modifier.testTag("tab_login_warga"),
+            )
+            Tab(
+              selected = selectedTab == 1,
+              onClick = {
+                selectedTab = 1
+                pinError = null
+              },
+              text = { Text("Bendahara (PIN)") },
+              icon = { Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp)) },
+              modifier = Modifier.testTag("tab_login_bendahara"),
+            )
+          }
         }
       }
 
@@ -222,7 +234,9 @@ fun HouseLoginScreen(
               modifier = Modifier.size(20.dp),
             )
             Text(
-              text = "Ketuk nomor rumah Anda (D1-01 s/d D1-21) untuk memantau saldo, iuran, dan laporan dalam mode Lihat Saja.",
+              text =
+                if (isAuthorizedTreasurer) "Mode Pratinjau Warga: ketuk salah satu rumah untuk melihat tampilan aplikasi sebagai warga."
+                else "Rumah Anda sudah terverifikasi dan dikunci khusus ke akun Google ini.",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
