@@ -21,27 +21,109 @@ object BlokD1Directory {
     "D1-03" to "Pakde Qomar",
     "D1-04" to "Ardi",
     "D1-05" to "Vero",
-    "D1-06" to "Rahes",
-    "D1-07" to "Hafis",
+    "D1-06" to "Rahes / Tadi",
+    "D1-07" to "Hafis / Hadi (Ayah Salma)",
     "D1-08" to "Abdul",
-    "D1-09" to "Rosul",
+    "D1-09" to "Rosul / Abah Sila",
     "D1-10" to "Hendri",
     "D1-11" to "Juned",
-    "D1-12" to "Rey",
+    "D1-12" to "Rey (Ayah Rey)",
     "D1-13" to "Rasyid",
     "D1-14" to "Maman",
     "D1-15" to "Wito",
     "D1-16" to "Abas",
-    "D1-17" to "Bapak Enggar",
+    "D1-17" to "Pak Sigit / Bapak Enggar",
     "D1-18" to "Ayah Tasya",
-    "D1-19" to "Irfan",
-    "D1-20" to "Saroh",
+    "D1-19" to "Irfan (Om Scoopy Merah)",
+    "D1-20" to "Arif / Tante Saroh",
     "D1-21" to "Mblon",
+  )
+
+  val defaultResidentPhones: List<Pair<String, String>> = listOf(
+    "D1-01" to "082226944009",
+    "D1-02" to "0822298988375",
+    "D1-03" to "0895615723729",
+    "D1-04" to "088808702645",
+    "D1-05" to "081251828041",
+    "D1-06" to "082310886790",
+    "D1-07" to "088223767874",
+    "D1-08" to "085694698042",
+    "D1-09" to "0895345866700",
+    "D1-10" to "089612426372",
+    "D1-11" to "085718531044",
+    "D1-12" to "08872394854",
+    "D1-13" to "+6289667867344",
+    "D1-14" to "085215142426",
+    "D1-15" to "085778842880",
+    "D1-16" to "083871999473",
+    "D1-17" to "081262192193",
+    "D1-18" to "081386604430",
+    "D1-19" to "083139979745",
+    "D1-20" to "08972071877",
+    "D1-21" to "08990037276",
   )
 
   val defaultResidentMap: Map<String, String> = defaultResidents.toMap()
 
+  val defaultResidentPhoneMap: Map<String, String> = defaultResidentPhones.toMap()
+
+  private val unmergedLegacyNames: Map<String, Set<String>> = mapOf(
+    "D1-06" to setOf("rahes", "tadi"),
+    "D1-07" to setOf("hafis", "hadi", "ayah salma"),
+    "D1-09" to setOf("rosul", "abah sila"),
+    "D1-12" to setOf("rey", "ayah rey"),
+    "D1-17" to setOf("bapak enggar", "pak sigit"),
+    "D1-19" to setOf("irfan", "om scoopy merah"),
+    "D1-20" to setOf("saroh", "tante saroh", "arif"),
+  )
+
   val houseIds: List<String> = defaultResidents.map { it.first }
+
+  data class DirectorySyncPlan(
+    val updatedResidents: Map<String, String>,
+    val updatedPhones: Map<String, String>,
+    val changedHousesCount: Int,
+    val missingPhonesFilledCount: Int,
+    val namesMergedCount: Int,
+  )
+
+  fun computeDirectorySyncPlan(config: LedgerConfig): DirectorySyncPlan {
+    val nextResidents = LinkedHashMap<String, String>()
+    val nextPhones = LinkedHashMap<String, String>(config.residentPhones)
+    var changedHouses = 0
+    var phonesFilled = 0
+    var namesMerged = 0
+
+    for (houseId in houseIds) {
+      val currentName = config.residents[houseId].orEmpty().trim()
+      val targetName = defaultResidentMap[houseId] ?: houseId
+      val legacySet = unmergedLegacyNames[houseId].orEmpty()
+      val shouldUpdateName =
+        currentName.isBlank() ||
+          (currentName.lowercase() in legacySet && !currentName.equals(targetName, ignoreCase = true))
+      val resolvedName = if (shouldUpdateName) targetName else currentName
+      nextResidents[houseId] = resolvedName
+
+      val currentPhone = config.residentPhones[houseId].orEmpty().trim()
+      val targetPhone = defaultResidentPhoneMap[houseId].orEmpty()
+      val shouldFillPhone = currentPhone.isBlank() && targetPhone.isNotBlank()
+      if (shouldFillPhone) {
+        nextPhones[houseId] = targetPhone
+      }
+
+      if (shouldUpdateName) namesMerged++
+      if (shouldFillPhone) phonesFilled++
+      if (shouldUpdateName || shouldFillPhone) changedHouses++
+    }
+
+    return DirectorySyncPlan(
+      updatedResidents = nextResidents,
+      updatedPhones = nextPhones,
+      changedHousesCount = changedHouses,
+      missingPhonesFilledCount = phonesFilled,
+      namesMergedCount = namesMerged,
+    )
+  }
 
   val monthNamesShort = listOf(
     "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",

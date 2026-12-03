@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Kas Blok D1"
+rootProject.name = "Kas Blok D1 No. 1-21"
 
 include(":app")

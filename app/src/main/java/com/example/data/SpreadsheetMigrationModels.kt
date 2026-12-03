@@ -63,6 +63,7 @@ data class SpreadsheetMigrationBundle(
   val updatedNamesCount: Int,
   val updatedPhonesCount: Int,
   val years: List<SpreadsheetYearImport>,
+  val contactsOnly: Boolean = false,
 ) {
   val totalTransactionsCount: Int
     get() = years.sumOf { it.totalDuesCount + it.otherIncomeCount + it.expenseCount }

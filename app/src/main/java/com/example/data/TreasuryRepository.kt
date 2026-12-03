@@ -89,6 +89,7 @@ class TreasuryRepository(
             "pinConfigured" to false,
             "memberUids" to listOf(uid),
             "residents" to BlokD1Directory.defaultResidentMap,
+            "residentPhones" to BlokD1Directory.defaultResidentPhoneMap,
             "houseOwnerUids" to emptyMap<String, String>(),
             "houseOwnerEmails" to emptyMap<String, String>(),
             "createdAt" to FieldValue.serverTimestamp(),
@@ -1652,11 +1653,85 @@ class TreasuryRepository(
     }
   }
 
+  suspend fun syncDefaultDirectoryToCloud(): Result<BlokD1Directory.DirectorySyncPlan> {
+    return try {
+      val uid = requireUserId()
+      val ledgerSnap = ledgerRef.get().await()
+      if (!ledgerSnap.exists()) {
+        throw IllegalStateException("Dokumen utama Kas Blok D1 belum tersedia.")
+      }
+      val prevResidents = parseStringMap(ledgerSnap.get("residents"))
+      val prevPhones = parseStringMap(ledgerSnap.get("residentPhones"))
+      val prevEmails = parseStringMap(ledgerSnap.get("houseOwnerEmails"))
+      val currentConfig =
+        LedgerConfig(
+          residents = prevResidents,
+          residentPhones = prevPhones,
+          houseOwnerEmails = prevEmails,
+        )
+      val plan = BlokD1Directory.computeDirectorySyncPlan(currentConfig)
+      if (plan.changedHousesCount == 0) {
+        return Result.success(plan)
+      }
+
+      val batch = db.batch()
+      val nowMillis = System.currentTimeMillis()
+      for (houseId in BlokD1Directory.houseIds) {
+        val oldName = prevResidents[houseId].orEmpty().trim()
+        val newName = plan.updatedResidents[houseId].orEmpty().trim()
+        val oldPhone = prevPhones[houseId].orEmpty().trim()
+        val newPhone = plan.updatedPhones[houseId].orEmpty().trim()
+        val unrelatedNameReplaced =
+          oldName.length >= 2 &&
+            newName.isNotBlank() &&
+            !oldName.equals(newName, ignoreCase = true) &&
+            !newName.contains(oldName, ignoreCase = true)
+        val phoneReplaced = oldName.length >= 2 && oldPhone.isNotBlank() && oldPhone != newPhone
+        if (unrelatedNameReplaced || phoneReplaced) {
+          val archiveId = newTenantRecordId()
+          batch.set(
+            tenantRef(archiveId),
+            buildTenantPayload(
+              id = archiveId,
+              houseId = houseId,
+              residentName = oldName,
+              phone = oldPhone,
+              previousEmail = prevEmails[houseId].orEmpty().trim(),
+              periodLabel = "Hingga ${formatShortDate(nowMillis)}",
+              status = "ended",
+              movedInMillis = 0L,
+              movedOutMillis = nowMillis,
+              note = "Tersimpan otomatis saat sinkronisasi direktori 21 kontak warga.",
+              updatedBy = uid,
+              existingCreatedAt = null,
+            ),
+          )
+        }
+      }
+
+      batch.update(
+        ledgerRef,
+        mapOf(
+          "residents" to plan.updatedResidents,
+          "residentPhones" to plan.updatedPhones,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+      batch.commit().await()
+      Result.success(plan)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, ledgerRef.path)
+      Result.failure(e)
+    }
+  }
+
   suspend fun applySpreadsheetMigration(bundle: SpreadsheetMigrationBundle): Result<Unit> {
-    if (bundle.years.isEmpty()) {
+    if (!bundle.contactsOnly && bundle.years.isEmpty()) {
       return Result.failure(IllegalArgumentException("Tidak ada data tahun untuk dimigrasi."))
     }
-    val firstYearRef = yearRef(bundle.years.first().year)
+    val logPath = if (bundle.contactsOnly) ledgerRef.path else yearRef(bundle.years.first().year).path
     return try {
       val uid = requireUserId()
       require(bundle.monthlyFee in 1_000L..10_000_000L) { "Tarif iuran tidak valid." }
@@ -1676,11 +1751,15 @@ class TreasuryRepository(
         coroutineScope {
           val ledgerDef = async { ledgerRef.get().await() }
           val yearDefs =
-            bundle.years.map { yr ->
-              async {
-                val ySnap = yearRef(yr.year).get().await()
-                val mSnaps = (1..12).map { m -> async { m to monthRef(yr.year, m).get().await() } }.awaitAll()
-                YearSnapshots(yr, ySnap, mSnaps)
+            if (bundle.contactsOnly) {
+              emptyList()
+            } else {
+              bundle.years.map { yr ->
+                async {
+                  val ySnap = yearRef(yr.year).get().await()
+                  val mSnaps = (1..12).map { m -> async { m to monthRef(yr.year, m).get().await() } }.awaitAll()
+                  YearSnapshots(yr, ySnap, mSnaps)
+                }
               }
             }
           ledgerDef.await() to yearDefs.awaitAll()
@@ -1702,7 +1781,11 @@ class TreasuryRepository(
         val newName = bundle.residents[houseId].orEmpty().trim()
         val oldPhone = prevPhones[houseId].orEmpty().trim()
         val newPhone = bundle.residentPhones[houseId].orEmpty().trim()
-        val nameChanged = oldName.length >= 2 && newName.isNotBlank() && !oldName.equals(newName, ignoreCase = true)
+        val nameChanged =
+          oldName.length >= 2 &&
+            newName.isNotBlank() &&
+            !oldName.equals(newName, ignoreCase = true) &&
+            !(bundle.contactsOnly && newName.contains(oldName, ignoreCase = true))
         val phoneReplaced = oldName.length >= 2 && oldPhone.isNotBlank() && oldPhone != newPhone
         if (nameChanged || phoneReplaced) {
           val archiveId = newTenantRecordId()
@@ -1727,17 +1810,16 @@ class TreasuryRepository(
       }
 
       // Preserve owner locks, memberUids, PIN, backup treasurers, paymentInfo, and appUpdate
-      writeOps.add {
-        update(
-          ledgerRef,
-          mapOf(
-            "residents" to bundle.residents,
-            "residentPhones" to bundle.residentPhones,
-            "monthlyFee" to bundle.monthlyFee,
-            "updatedAt" to FieldValue.serverTimestamp(),
-          ),
+      val ledgerUpdates =
+        mutableMapOf<String, Any>(
+          "residents" to bundle.residents,
+          "residentPhones" to bundle.residentPhones,
+          "updatedAt" to FieldValue.serverTimestamp(),
         )
+      if (!bundle.contactsOnly) {
+        ledgerUpdates["monthlyFee"] = bundle.monthlyFee
       }
+      writeOps.add { update(ledgerRef, ledgerUpdates) }
 
       for ((yearImport, yearSnap, monthSnaps) in allYearSnaps) {
         val y = yearImport.year
@@ -1873,7 +1955,7 @@ class TreasuryRepository(
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.WRITE, firstYearRef.path)
+      handleFirestoreError(e, OperationType.WRITE, logPath)
       Result.failure(e)
     }
   }

@@ -413,6 +413,7 @@ fun MainBankingShell(
                   onSavePastTenantRecord = viewModel::savePastTenantRecord,
                   onDeleteTenantHistoryRecord = viewModel::deleteTenantHistoryRecord,
                   onUpdateSelfHousePhone = viewModel::updateSelfHousePhone,
+                  onSyncDefaultDirectory = { viewModel.syncDefaultDirectoryToCloud() },
                 )
 
               2 ->

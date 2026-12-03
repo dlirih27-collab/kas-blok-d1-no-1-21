@@ -120,7 +120,7 @@ fun BundledMigrationBannerCard(
         )
       }
       Text(
-        text = "41 iuran lunas (Rp 410.000), nama D1-03 (Pakde Qomar), & kontak D1-13 siap disalin ke Firestore cloud dan bebas diedit kapan saja.",
+        text = "41 iuran lunas (Rp 410.000), 21 nama gabungan warga, & 21 kontak HP siap disalin ke Firestore cloud dan bebas diedit kapan saja.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurface,
       )
@@ -212,8 +212,12 @@ fun SpreadsheetMigrationDialog(
         text =
           when (migrationState) {
             is MigrationUiState.PreviewReady ->
-              "Pratinjau Migrasi (${migrationState.bundle.years.size} Tahun)"
-            is MigrationUiState.Applying -> "Menyimpan Migrasi..."
+              if (migrationState.bundle.contactsOnly) {
+                "Pratinjau Direktori Kontak Warga"
+              } else {
+                "Pratinjau Migrasi (${migrationState.bundle.years.size} Tahun)"
+              }
+            is MigrationUiState.Applying -> "Menyimpan..."
             else -> "Migrasi Data dari Spreadsheet"
           }
       )
@@ -413,8 +417,11 @@ fun SpreadsheetMigrationDialog(
             modifier = Modifier.testTag("confirm_migration_overwrite_button"),
           ) {
             Text(
-              if (bundle.years.size == 1) "Timpa Tahun ${bundle.years.first().year}"
-              else "Timpa & Simpan ${bundle.years.size} Tahun"
+              when {
+                bundle.contactsOnly -> "Simpan Direktori Kontak"
+                bundle.years.size == 1 -> "Timpa Tahun ${bundle.years.first().year}"
+                else -> "Timpa & Simpan ${bundle.years.size} Tahun"
+              }
             )
           }
         }
@@ -473,31 +480,60 @@ private fun MigrationPreviewContent(
   selectedYearIndex: Int,
   onSelectYearIndex: (Int) -> Unit,
 ) {
-  val yearLabels = bundle.years.joinToString(", ") { it.year.toString() }
-  Surface(
-    color = Amber100,
-    shape = RoundedCornerShape(12.dp),
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .border(1.dp, Amber600.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
-  ) {
-    Row(
-      modifier = Modifier.padding(10.dp),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalAlignment = Alignment.Top,
+  if (bundle.contactsOnly) {
+    Surface(
+      color = Emerald100.copy(alpha = 0.7f),
+      shape = RoundedCornerShape(12.dp),
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .border(1.dp, Emerald600.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
     ) {
-      Icon(
-        imageVector = Icons.Default.Warning,
-        contentDescription = null,
-        tint = Amber600,
-        modifier = Modifier.size(18.dp),
-      )
-      Text(
-        text = "Mode Timpa Penuh ke Cloud: Data iuran, mutasi 12 bulan, dan saldo awal tahun ($yearLabels) akan disimpan ke cloud Firestore agar dapat dikelola langsung dari aplikasi. Ikatan email warga, PIN, Bendahara, & QRIS tetap aman.",
-        style = MaterialTheme.typography.bodySmall,
-        color = Amber600,
-      )
+      Row(
+        modifier = Modifier.padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top,
+      ) {
+        Icon(
+          imageVector = Icons.Default.CheckCircle,
+          contentDescription = null,
+          tint = Emerald600,
+          modifier = Modifier.size(18.dp),
+        )
+        Text(
+          text = "Mode Sinkronisasi Kontak Saja: Hanya memperbarui nama & nomor WhatsApp warga (D1-01 s.d. D1-21). Data iuran, mutasi kas, saldo, PIN, & ikatan akun tetap aman.",
+          style = MaterialTheme.typography.bodySmall,
+          color = Emerald600,
+        )
+      }
+    }
+  } else {
+    val yearLabels = bundle.years.joinToString(", ") { it.year.toString() }
+    Surface(
+      color = Amber100,
+      shape = RoundedCornerShape(12.dp),
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .border(1.dp, Amber600.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
+    ) {
+      Row(
+        modifier = Modifier.padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top,
+      ) {
+        Icon(
+          imageVector = Icons.Default.Warning,
+          contentDescription = null,
+          tint = Amber600,
+          modifier = Modifier.size(18.dp),
+        )
+        Text(
+          text = "Mode Timpa Penuh ke Cloud: Data iuran, mutasi 12 bulan, dan saldo awal tahun ($yearLabels) akan disimpan ke cloud Firestore agar dapat dikelola langsung dari aplikasi. Ikatan email warga, PIN, Bendahara, & QRIS tetap aman.",
+          style = MaterialTheme.typography.bodySmall,
+          color = Amber600,
+        )
+      }
     }
   }
 
@@ -514,73 +550,84 @@ private fun MigrationPreviewContent(
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       MigrationMetricRow("Sumber Data", bundle.sourceLabel)
-      MigrationMetricRow("Tarif Iuran Default", "${CurrencyFormat.formatCompactRupiah(bundle.monthlyFee)}/bln")
+      if (!bundle.contactsOnly) {
+        MigrationMetricRow("Tarif Iuran Default", "${CurrencyFormat.formatCompactRupiah(bundle.monthlyFee)}/bln")
+      }
       MigrationMetricRow(
         "Direktori Warga",
         "${bundle.residents.size} rumah · ${bundle.residentPhones.size} no. HP",
       )
-      MigrationMetricRow("Jumlah Tahun Dimigrasi", "${bundle.years.size} tahun")
-    }
-  }
-
-  if (bundle.years.size > 1) {
-    FlowRow(
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-      bundle.years.forEachIndexed { idx, yr ->
-        FilterChip(
-          selected = idx == selectedYearIndex,
-          onClick = { onSelectYearIndex(idx) },
-          label = { Text("Tahun ${yr.year}") },
-        )
+      MigrationMetricRow(
+        "Pembaruan Kontak",
+        "${bundle.updatedNamesCount} nama · ${bundle.updatedPhonesCount} no. HP baru",
+        Emerald600,
+      )
+      if (!bundle.contactsOnly) {
+        MigrationMetricRow("Jumlah Tahun Dimigrasi", "${bundle.years.size} tahun")
       }
     }
   }
 
-  val yearImport: SpreadsheetYearImport = bundle.years[selectedYearIndex]
-  val effectiveFee = (yearImport.explicitMonthlyFee ?: bundle.monthlyFee).coerceIn(1_000L, 10_000_000L)
+  if (bundle.years.isNotEmpty()) {
+    if (bundle.years.size > 1) {
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        bundle.years.forEachIndexed { idx, yr ->
+          FilterChip(
+            selected = idx == selectedYearIndex,
+            onClick = { onSelectYearIndex(idx) },
+            label = { Text("Tahun ${yr.year}") },
+          )
+        }
+      }
+    }
 
-  Card(
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    shape = RoundedCornerShape(14.dp),
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
-  ) {
-    Column(
-      modifier = Modifier.padding(12.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
+    val yearImport: SpreadsheetYearImport = bundle.years[selectedYearIndex.coerceIn(0, bundle.years.lastIndex)]
+    val effectiveFee = (yearImport.explicitMonthlyFee ?: bundle.monthlyFee).coerceIn(1_000L, 10_000_000L)
+
+    Card(
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+      shape = RoundedCornerShape(14.dp),
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
     ) {
-      Text(
-        text = "Rincian Tahun ${yearImport.year}",
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-      )
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-      MigrationMetricRow("Saldo Awal", CurrencyFormat.formatRupiah(yearImport.openingBalance))
-      MigrationMetricRow(
-        "Iuran Warga",
-        "${yearImport.totalDuesCount} bln · ${CurrencyFormat.formatRupiah(yearImport.duesTotal(effectiveFee))}",
-        Emerald600,
-      )
-      MigrationMetricRow(
-        "Pemasukan Lain",
-        "${yearImport.otherIncomeCount} item · ${CurrencyFormat.formatRupiah(yearImport.otherIncomeTotal)}",
-        Emerald600,
-      )
-      MigrationMetricRow(
-        "Pengeluaran Kas",
-        "${yearImport.expenseCount} item · ${CurrencyFormat.formatRupiah(yearImport.expenseTotal)}",
-        Coral600,
-      )
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-      MigrationMetricRow(
-        "Estimasi Saldo Akhir",
-        CurrencyFormat.formatRupiah(yearImport.projectedEndingBalance(effectiveFee)),
-        MaterialTheme.colorScheme.primary,
-      )
+      Column(
+        modifier = Modifier.padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Text(
+          text = "Rincian Tahun ${yearImport.year}",
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        MigrationMetricRow("Saldo Awal", CurrencyFormat.formatRupiah(yearImport.openingBalance))
+        MigrationMetricRow(
+          "Iuran Warga",
+          "${yearImport.totalDuesCount} bln · ${CurrencyFormat.formatRupiah(yearImport.duesTotal(effectiveFee))}",
+          Emerald600,
+        )
+        MigrationMetricRow(
+          "Pemasukan Lain",
+          "${yearImport.otherIncomeCount} item · ${CurrencyFormat.formatRupiah(yearImport.otherIncomeTotal)}",
+          Emerald600,
+        )
+        MigrationMetricRow(
+          "Pengeluaran Kas",
+          "${yearImport.expenseCount} item · ${CurrencyFormat.formatRupiah(yearImport.expenseTotal)}",
+          Coral600,
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        MigrationMetricRow(
+          "Estimasi Saldo Akhir",
+          CurrencyFormat.formatRupiah(yearImport.projectedEndingBalance(effectiveFee)),
+          MaterialTheme.colorScheme.primary,
+        )
+      }
     }
   }
 }

@@ -875,8 +875,10 @@ object SpreadsheetMigrationParser {
     val headers = rows.first().map { it.trim().lowercase(Locale.ROOT) }
 
     val houseCol = headers.indexOfFirst { it in listOf("houseid", "rumah", "no rumah", "no_rumah", "norumah", "nomor rumah", "id") }
-    val nameCol = headers.indexOfFirst { it in listOf("nama", "name", "warga", "penghuni", "nama warga") }
-    val phoneCol = headers.indexOfFirst { it in listOf("hp", "no hp", "no_hp", "nohp", "telepon", "telp", "phone", "wa", "whatsapp") }
+    val nameCol = headers.indexOfFirst { it in listOf("nama", "name", "warga", "penghuni", "nama warga", "kontak") }
+    val phoneCol = headers.indexOfFirst {
+      it in listOf("hp", "no hp", "no_hp", "nohp", "telepon", "telp", "phone", "wa", "whatsapp", "nomor", "no telp", "no_telp")
+    }
     val monthColumns = headers.mapIndexedNotNull { idx, h -> parseMonthToken(h)?.let { idx to it } }
 
     val mergedResidents =
@@ -938,7 +940,7 @@ object SpreadsheetMigrationParser {
       )
     }
 
-    // Mutasi Kas CSV
+    // Mutasi Kas CSV column detection
     val dateCol = headers.indexOfFirst { it in listOf("tanggal", "tgl", "date") }
     val typeCol = headers.indexOfFirst { it in listOf("jenis", "tipe", "type") }
     val catCol = headers.indexOfFirst { it in listOf("kategori", "category") }
@@ -947,9 +949,22 @@ object SpreadsheetMigrationParser {
     val inCol = headers.indexOfFirst { it in listOf("masuk", "pemasukan", "kredit", "in") }
     val outCol = headers.indexOfFirst { it in listOf("keluar", "pengeluaran", "debit", "out") }
 
+    if (nameCol >= 0 && phoneCol >= 0 && monthColumns.isEmpty() && amountCol < 0 && inCol < 0 && outCol < 0) {
+      return parseContactsOnlyCsv(
+        dataRows = rows.drop(1),
+        houseCol = houseCol,
+        nameCol = nameCol,
+        phoneCol = phoneCol,
+        baseResidents = mergedResidents,
+        basePhones = mergedPhones,
+        defaultMonthlyFee = defaultMonthlyFee,
+        sourceLabel = sourceLabel,
+      )
+    }
+
     if (amountCol < 0 && inCol < 0 && outCol < 0) {
       throw SpreadsheetParseException(
-        "Format CSV tidak dikenali. Sertakan kolom Rumah+Bulan (Jan..Des) atau Tanggal+Nominal/Masuk/Keluar."
+        "Format CSV tidak dikenali. Sertakan kolom Rumah+Bulan (Jan..Des), Nama+Nomor, atau Tanggal+Nominal/Masuk/Keluar."
       )
     }
 
@@ -1029,6 +1044,186 @@ object SpreadsheetMigrationParser {
       updatedPhonesCount = updatedPhonesCount,
       years = yearImports,
     )
+  }
+
+  private fun parseContactsOnlyCsv(
+    dataRows: List<List<String>>,
+    houseCol: Int,
+    nameCol: Int,
+    phoneCol: Int,
+    baseResidents: LinkedHashMap<String, String>,
+    basePhones: LinkedHashMap<String, String>,
+    defaultMonthlyFee: Long,
+    sourceLabel: String,
+  ): SpreadsheetMigrationBundle {
+    var updatedNamesCount = 0
+    var updatedPhonesCount = 0
+    var matchedRows = 0
+
+    for (r in dataRows) {
+      val rawName = r.getOrNull(nameCol)?.trim().orEmpty()
+      val rawPhone = r.getOrNull(phoneCol)?.trim().orEmpty()
+      if (rawName.isBlank() && rawPhone.isBlank()) continue
+
+      val rawHouse = if (houseCol >= 0) r.getOrNull(houseCol) else null
+      val houseId = matchHouseIdForContact(rawName, rawHouse, baseResidents) ?: continue
+      matchedRows++
+
+      val normalizedPhone = normalizeContactPhone(rawPhone)
+      if (normalizedPhone.isNotBlank() && PhoneFormat.isValidOrBlank(normalizedPhone)) {
+        if (basePhones[houseId] != normalizedPhone) {
+          basePhones[houseId] = normalizedPhone
+          updatedPhonesCount++
+        }
+      }
+
+      val cleanedName = cleanContactNameLabel(rawName)
+      if (cleanedName.length >= 2) {
+        val currentName = baseResidents[houseId].orEmpty().trim()
+        val canonicalMerged = BlokD1Directory.defaultResidentMap[houseId].orEmpty()
+        val canonicalTokens =
+          canonicalMerged
+            .lowercase(Locale.ROOT)
+            .split(Regex("""[^a-z0-9]+"""))
+            .filter { it.isNotBlank() }
+            .toSet()
+        val cleanedTokens =
+          cleanedName
+            .lowercase(Locale.ROOT)
+            .split(Regex("""[^a-z0-9]+"""))
+            .filter { it.isNotBlank() }
+        val canonicalCoversCleaned =
+          canonicalMerged.contains(cleanedName, ignoreCase = true) ||
+            (cleanedTokens.isNotEmpty() && cleanedTokens.all { it in canonicalTokens })
+        val canonicalMatchesCurrent =
+          currentName.isBlank() ||
+            currentName == houseId ||
+            canonicalMerged.contains(currentName, ignoreCase = true) ||
+            currentName
+              .lowercase(Locale.ROOT)
+              .split(Regex("""[^a-z0-9]+"""))
+              .filter { it.isNotBlank() }
+              .let { curTokens -> curTokens.isNotEmpty() && curTokens.all { it in canonicalTokens } }
+        val nextName =
+          when {
+            canonicalCoversCleaned && canonicalMatchesCurrent -> canonicalMerged
+            currentName.isBlank() || currentName == houseId -> cleanedName
+            currentName.contains(cleanedName, ignoreCase = true) -> currentName
+            cleanedName.contains(currentName, ignoreCase = true) -> cleanedName.take(40)
+            else -> {
+              val combined = "$currentName / $cleanedName"
+              if (combined.length <= 40) combined else currentName
+            }
+          }
+        if (nextName.length >= 2 && baseResidents[houseId] != nextName) {
+          baseResidents[houseId] = nextName
+          updatedNamesCount++
+        }
+      }
+    }
+
+    if (matchedRows == 0) {
+      throw SpreadsheetParseException(
+        "Tidak ada baris kontak yang cocok dengan rumah Blok D1 (D1-01 s.d. D1-21)."
+      )
+    }
+
+    return SpreadsheetMigrationBundle(
+      sourceLabel = sourceLabel,
+      monthlyFee = defaultMonthlyFee,
+      residents = baseResidents,
+      residentPhones = basePhones,
+      updatedNamesCount = updatedNamesCount,
+      updatedPhonesCount = updatedPhonesCount,
+      years = emptyList(),
+      contactsOnly = true,
+    )
+  }
+
+  private fun normalizeContactPhone(raw: String): String {
+    val sanitized = PhoneFormat.sanitizeInput(raw)
+    if (sanitized.isBlank()) return ""
+    return if (!sanitized.startsWith("+") && sanitized.startsWith("628") && sanitized.length in 10..15) {
+      "0${sanitized.drop(2)}"
+    } else {
+      sanitized
+    }
+  }
+
+  private fun cleanContactNameLabel(raw: String): String {
+    var s =
+      raw
+        .replace(Regex("""[^\p{L}\p{N}\s.,/()\-]"""), " ")
+        .replace(Regex("""\bcbs\b""", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("""\bno\.?\s*0*(?:[1-9]|1[0-9]|2[01])\b""", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("""\s*,\s*"""), " ")
+        .replace(Regex("""^[\s,\-/]+|[\s,\-/]+$"""), "")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+    if (s.equals("Pak De Qomar", ignoreCase = true)) {
+      s = "Pakde Qomar"
+    }
+    return s.take(40)
+  }
+
+  private fun matchHouseIdForContact(
+    rawName: String,
+    rawHouse: String?,
+    baseResidents: Map<String, String>,
+  ): String? {
+    normalizeHouseId(rawHouse)?.let { return it }
+
+    Regex("""\b(?:D1[-\s]*|NO\.?\s*)0*([1-9]|1[0-9]|2[01])\b""", RegexOption.IGNORE_CASE)
+      .find(rawName)
+      ?.groupValues
+      ?.getOrNull(1)
+      ?.toIntOrNull()
+      ?.let { num -> return "D1-%02d".format(num) }
+
+    val lower =
+      rawName
+        .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+        .lowercase(Locale.ROOT)
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+
+    val aliasMatchers =
+      listOf(
+        "tadi" to "D1-06",
+        "hadi" to "D1-07",
+        "salma" to "D1-07",
+        "abah sila" to "D1-09",
+        "sila" to "D1-09",
+        "sigit" to "D1-17",
+        "enggar" to "D1-17",
+        "arif" to "D1-20",
+        "saroh" to "D1-20",
+        "qomar" to "D1-03",
+        "rey" to "D1-12",
+        "tasya" to "D1-18",
+        "irfan" to "D1-19",
+        "scoopy" to "D1-19",
+        "abas" to "D1-16",
+        "mblon" to "D1-21",
+      )
+    for ((keyword, houseId) in aliasMatchers) {
+      if (Regex("""\b${Regex.escape(keyword)}\b""").containsMatchIn(lower)) {
+        return houseId
+      }
+    }
+
+    val inputTokens = lower.split(" ").filter { it.length >= 3 && it != "cbs" && it != "pak" && it != "ayah" && it != "tante" && it != "bapak" }
+    for (houseId in BlokD1Directory.houseIds) {
+      val candidates =
+        listOfNotNull(baseResidents[houseId], BlokD1Directory.defaultResidentMap[houseId])
+          .flatMap { it.lowercase(Locale.ROOT).split(Regex("""[\s/(),]+""")) }
+          .filter { it.length >= 3 && it !in setOf("pak", "ayah", "tante", "bapak", "merah", "scoopy") }
+          .toSet()
+      if (inputTokens.any { it in candidates }) {
+        return houseId
+      }
+    }
+    return null
   }
 
   fun normalizeHouseId(raw: String?): String? {

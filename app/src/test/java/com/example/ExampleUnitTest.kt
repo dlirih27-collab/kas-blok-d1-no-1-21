@@ -379,4 +379,112 @@ class ExampleUnitTest {
     val explicitIdRecord = record.copy(id = "ten_explicit")
     assertEquals("ten_explicit", explicitIdRecord.effectiveId)
   }
+
+  @Test
+  fun directory_all21PhonesAndNamesAreValidWithinFirestoreRulesLimits() {
+    assertEquals(21, BlokD1Directory.defaultResidentPhones.size)
+    for ((houseId, name) in BlokD1Directory.defaultResidents) {
+      assertTrue("$houseId name length must be 2..40: $name", name.length in 2..40)
+      val phone = BlokD1Directory.defaultResidentPhoneMap[houseId].orEmpty()
+      assertTrue("$houseId phone should be present", phone.isNotBlank())
+      assertTrue("$houseId phone must pass validation: $phone", PhoneFormat.isValidOrBlank(phone))
+      assertTrue("$houseId phone length <= 20: $phone", phone.length <= 20)
+    }
+  }
+
+  @Test
+  fun computeDirectorySyncPlan_fillsMissingPhonesAndMergesLegacyNamesWithoutClobberingCustomEdits() {
+    val legacyConfig =
+      LedgerConfig(
+        residents =
+          mapOf(
+            "D1-01" to "Loyo",
+            "D1-06" to "Rahes",
+            "D1-07" to "Hafis",
+            "D1-09" to "Rosul",
+            "D1-10" to "Penghuni Baru Custom",
+            "D1-13" to "Rasyid",
+            "D1-17" to "Bapak Enggar",
+            "D1-20" to "Saroh",
+          ),
+        residentPhones = mapOf("D1-13" to "+6289667867344", "D1-10" to "081200009999"),
+      )
+
+    val plan = BlokD1Directory.computeDirectorySyncPlan(legacyConfig)
+    assertEquals(19, plan.missingPhonesFilledCount)
+    assertEquals("081200009999", plan.updatedPhones["D1-10"])
+    assertEquals("+6289667867344", plan.updatedPhones["D1-13"])
+    assertEquals("0895345866700", plan.updatedPhones["D1-09"])
+    assertEquals("Penghuni Baru Custom", plan.updatedResidents["D1-10"])
+    assertEquals("Rahes / Tadi", plan.updatedResidents["D1-06"])
+    assertEquals("Hafis / Hadi (Ayah Salma)", plan.updatedResidents["D1-07"])
+    assertEquals("Rosul / Abah Sila", plan.updatedResidents["D1-09"])
+    assertEquals("Pak Sigit / Bapak Enggar", plan.updatedResidents["D1-17"])
+    assertEquals("Arif / Tante Saroh", plan.updatedResidents["D1-20"])
+
+    val afterConfig =
+      legacyConfig.copy(residents = plan.updatedResidents, residentPhones = plan.updatedPhones)
+    val secondPass = BlokD1Directory.computeDirectorySyncPlan(afterConfig)
+    assertEquals(0, secondPass.changedHousesCount)
+  }
+
+  @Test
+  fun spreadsheetMigrationParser_parsesTwoColumnContactsCsvSafelyAsContactsOnly() {
+    val contactsCsv =
+      """
+      Nama,Nomor
+      Cbs Juned,6285718531044
+      Cbs Loyo,6282226944009
+      Cbs-hendri,6289612426372
+      Cbs Abdul No8,6285694698042
+      Cbs Ayah Tasya,6281386604430
+      cbs tadi,6282310886790
+      Cbs Pak De Qomar,62895615723729
+      Cbs-abah Sila,62895345866700
+      Cbs Maman,6285215142426
+      "Cbs Abas, No 16",6283871999473
+      Cbs Ayah Rey,628872394854
+      "Cbs Irfan, No 19 Om Scoopy Merah",6283139979745
+      "Cbs Arif, Tante Saroh",628972071877
+      "Cbs Mblon, No 21",628990037276
+      Cbs Pak Sigit Bapak Enggar,6281262192193
+      cbs wahyu,6282298988375
+      cbs wito,6285778842880
+      Cbs Ardi🌠,6288808702645
+      Cbs Vero No 5,6281251828041
+      Hadi cbs ayah salma,6288223767874
+      """.trimIndent()
+
+    val legacyResidents =
+      BlokD1Directory.defaultResidentMap.toMutableMap().apply {
+        put("D1-06", "Rahes")
+        put("D1-07", "Hafis")
+        put("D1-09", "Rosul")
+        put("D1-17", "Bapak Enggar")
+        put("D1-20", "Saroh")
+      }
+    val bundle =
+      SpreadsheetMigrationParser.parseRawPayload(
+        rawInput = contactsCsv,
+        fallbackYear = 2026,
+        baseResidents = legacyResidents,
+        basePhones = mapOf("D1-13" to "+6289667867344"),
+        sourceLabel = "kontak_cbs-v2.csv",
+      )
+
+    assertTrue(bundle.contactsOnly)
+    assertTrue(bundle.years.isEmpty())
+    assertEquals(21, bundle.residentPhones.size)
+    assertEquals("082310886790", bundle.residentPhones["D1-06"])
+    assertEquals("088223767874", bundle.residentPhones["D1-07"])
+    assertEquals("0895345866700", bundle.residentPhones["D1-09"])
+    assertEquals("+6289667867344", bundle.residentPhones["D1-13"])
+    assertEquals("Rahes / Tadi", bundle.residents["D1-06"])
+    assertEquals("Hafis / Hadi (Ayah Salma)", bundle.residents["D1-07"])
+    assertEquals("Rosul / Abah Sila", bundle.residents["D1-09"])
+    assertEquals("Pak Sigit / Bapak Enggar", bundle.residents["D1-17"])
+    assertEquals("Arif / Tante Saroh", bundle.residents["D1-20"])
+    assertEquals("Irfan (Om Scoopy Merah)", bundle.residents["D1-19"])
+    assertEquals("Rey (Ayah Rey)", bundle.residents["D1-12"])
+  }
 }

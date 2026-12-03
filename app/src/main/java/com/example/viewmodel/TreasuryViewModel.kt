@@ -1180,6 +1180,32 @@ class TreasuryViewModel(
     }
   }
 
+  fun syncDefaultDirectoryToCloud(
+    onDone: (Result<BlokD1Directory.DirectorySyncPlan>) -> Unit = {},
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.syncDefaultDirectoryToCloud()
+      _isMutating.value = false
+      res.fold(
+        onSuccess = { plan ->
+          val msg =
+            if (plan.changedHousesCount == 0) {
+              "Direktori 21 kontak warga sudah lengkap di cloud."
+            } else {
+              "Sinkronisasi berhasil: ${plan.missingPhonesFilledCount} no. HP & ${plan.namesMergedCount} nama warga diperbarui."
+            }
+          _snackbarEvents.tryEmit(msg)
+        },
+        onFailure = { err ->
+          _snackbarEvents.tryEmit(err.localizedMessage ?: "Gagal menyinkronkan direktori kontak warga.")
+        },
+      )
+      onDone(res)
+    }
+  }
+
   fun applySpreadsheetMigration(
     bundle: SpreadsheetMigrationBundle,
     onDone: (Result<Unit>) -> Unit,
@@ -1191,20 +1217,34 @@ class TreasuryViewModel(
     viewModelScope.launch {
       _isMutating.value = true
       _migrationUiState.value =
-        MigrationUiState.Applying("Menyimpan ${bundle.years.size} tahun data ke cloud...")
+        MigrationUiState.Applying(
+          if (bundle.contactsOnly) {
+            "Menyimpan direktori nama & nomor HP warga ke cloud..."
+          } else {
+            "Menyimpan ${bundle.years.size} tahun data ke cloud..."
+          }
+        )
       val res = repository.applySpreadsheetMigration(bundle)
       _isMutating.value = false
       res.fold(
         onSuccess = {
-          bundle.years.lastOrNull()?.let { _selectedYear.value = it.year }
+          if (!bundle.contactsOnly) {
+            bundle.years.lastOrNull()?.let { _selectedYear.value = it.year }
+          }
           _migrationUiState.value = MigrationUiState.Idle
           _relationalCsvTables.value = emptyMap()
-          val yearRange =
-            if (bundle.years.size == 1) "tahun ${bundle.years.first().year}"
-            else "${bundle.years.size} tahun (${bundle.years.first().year}–${bundle.years.last().year})"
-          _snackbarEvents.tryEmit(
-            "Migrasi $yearRange berhasil (${bundle.totalTransactionsCount} catatan iuran & mutasi)."
-          )
+          if (bundle.contactsOnly) {
+            _snackbarEvents.tryEmit(
+              "Direktori kontak warga tersimpan (${bundle.residents.size} rumah · ${bundle.residentPhones.size} no. HP)."
+            )
+          } else {
+            val yearRange =
+              if (bundle.years.size == 1) "tahun ${bundle.years.first().year}"
+              else "${bundle.years.size} tahun (${bundle.years.first().year}–${bundle.years.last().year})"
+            _snackbarEvents.tryEmit(
+              "Migrasi $yearRange berhasil (${bundle.totalTransactionsCount} catatan iuran & mutasi)."
+            )
+          }
         },
         onFailure = { err ->
           _migrationUiState.value =

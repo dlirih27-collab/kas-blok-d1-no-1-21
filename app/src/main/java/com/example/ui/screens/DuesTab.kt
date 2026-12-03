@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
@@ -138,6 +139,7 @@ fun DuesTab(
   ) -> Unit,
   onDeleteTenantHistoryRecord: (recordId: String) -> Unit,
   onUpdateSelfHousePhone: (houseId: String, newPhone: String, onDone: (Result<Unit>) -> Unit) -> Unit,
+  onSyncDefaultDirectory: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val isBendahara = sessionRole is SessionRole.Bendahara
@@ -154,6 +156,7 @@ fun DuesTab(
   var editSelfPhoneHouse by remember { mutableStateOf<Triple<String, String, String>?>(null) }
 
   val orderedResidents = remember(ledgerConfig) { ledgerConfig.orderedResidents() }
+  val syncPlan = remember(ledgerConfig) { BlokD1Directory.computeDirectorySyncPlan(ledgerConfig) }
   val historyByHouse =
     remember(tenantHistory) {
       tenantHistory.groupBy { it.houseId }
@@ -272,6 +275,60 @@ fun DuesTab(
               style = BankingNumberStyle.copy(fontSize = 18.sp),
               color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
+          }
+        }
+      }
+
+      if (isBendahara && syncPlan.changedHousesCount > 0) {
+        item {
+          Card(
+              colors = CardDefaults.cardColors(containerColor = Emerald100.copy(alpha = 0.72f)),
+              shape = RoundedCornerShape(16.dp),
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .border(1.dp, Emerald600.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+                  .testTag("sync_directory_banner_card"),
+            ) {
+              Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.CloudSync,
+                    contentDescription = null,
+                    tint = Emerald600,
+                    modifier = Modifier.size(20.dp),
+                  )
+                  Text(
+                    text = "Direktori 21 Nomor Warga Siap Disinkronkan",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Emerald900,
+                  )
+                }
+                Text(
+                  text =
+                    "Lengkapi ${syncPlan.missingPhonesFilledCount} no. HP & ${syncPlan.namesMergedCount} nama gabungan warga (D1-01 s.d. D1-21) dari rekap terbaru tanpa mengubah catatan iuran.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Button(
+                  onClick = onSyncDefaultDirectory,
+                  enabled = !isMutating,
+                  colors = ButtonDefaults.buttonColors(containerColor = Emerald600),
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sync_default_directory_button"),
+                ) {
+                  Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(Modifier.width(8.dp))
+                  Text("Terapkan ke Cloud (${syncPlan.changedHousesCount} Rumah)")
+                }
+            }
           }
         }
       }
