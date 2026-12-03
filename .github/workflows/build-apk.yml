@@ -93,7 +93,7 @@ jobs:
         run: |
           mkdir -p release-assets
           APP_VER=$(grep 'versionName' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-          [ -n "$APP_VER" ] || APP_VER="1.2"
+          [ -n "$APP_VER" ] || APP_VER="1.4"
           echo "APP_VERSION_NAME=$APP_VER" >> "$GITHUB_ENV"
           cp app/build/outputs/apk/debug/app-debug.apk "release-assets/Kas-Blok-D1-v${APP_VER}.apk"
           ls -lh "release-assets/Kas-Blok-D1-v${APP_VER}.apk"

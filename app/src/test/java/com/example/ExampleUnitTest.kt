@@ -7,9 +7,14 @@ import com.example.data.LedgerConfig
 import com.example.data.PaymentInfo
 import com.example.data.PhoneFormat
 import com.example.data.PinSecurity
+import com.example.data.RelationalCsvTable
+import com.example.data.SpreadsheetMigrationParser
+import com.example.data.SpreadsheetParseException
+import com.example.data.TransactionType
 import com.example.data.YearlyLedgerSummary
 import com.example.util.CurrencyFormat
 import com.example.util.DuesReminderScheduler
+import java.util.Calendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -101,5 +106,252 @@ class ExampleUnitTest {
     val config = LedgerConfig(appUpdate = newer.toFirestoreMap())
     assertEquals("1.1", config.parsedAppUpdate().latestVersionName)
     assertEquals(2L, config.parsedAppUpdate().latestVersionCode)
+  }
+
+  @Test
+  fun spreadsheetMigrationParser_parsesMultiYearAndIndonesianJson() {
+    val json =
+      """
+      {
+        "monthlyFee": 10000,
+        "warga": [
+          { "noRumah": "1", "nama": "Loyo Baru", "hp": "0812-3456-7890" },
+          { "houseId": "D1-05", "name": "Vero", "phone": "08112233445" }
+        ],
+        "years": [
+          {
+            "tahun": 2025,
+            "saldoAwal": "Rp 300.000",
+            "duesMonths": { "D1-01": [10, 11, 12] },
+            "mutasi": [
+              { "tanggal": "2025-11-12", "jenis": "Pengeluaran", "kategori": "Keamanan", "nominal": "Rp 50.000", "keterangan": "Lampu pos" }
+            ]
+          },
+          {
+            "tahun": 2026,
+            "saldoAwal": 280000,
+            "warga": [
+              { "noRumah": "D1-01", "bulanLunas": [1, "Feb", 3] },
+              { "houseId": "D1-05", "jan": "Lunas", "apr": true }
+            ],
+            "mutasi": [
+              { "tanggal": "2026-01-15", "jenis": "Pengeluaran", "kategori": "Kebersihan", "nominal": "Rp 75.000", "keterangan": "Iuran sampah Januari" },
+              { "tanggal": "18/02/2026", "jenis": "Pemasukan", "kategori": "Sumbangan Warga", "nominal": 100000, "keterangan": "Donasi kerja bakti" }
+            ]
+          }
+        ]
+      }
+      """.trimIndent()
+
+    val bundle =
+      SpreadsheetMigrationParser.parseRawPayload(
+        rawInput = json,
+        fallbackYear = 2026,
+        sourceLabel = "Apps Script Test",
+      )
+
+    assertEquals(10_000L, bundle.monthlyFee)
+    assertEquals("Loyo Baru", bundle.residents["D1-01"])
+    assertEquals("081234567890", bundle.residentPhones["D1-01"])
+    assertEquals("08112233445", bundle.residentPhones["D1-05"])
+    assertEquals(2, bundle.years.size)
+
+    val y2025 = bundle.years[0]
+    assertEquals(2025, y2025.year)
+    assertEquals(300_000L, y2025.openingBalance)
+    assertEquals(listOf(10, 11, 12), y2025.duesMonths["D1-01"])
+    assertEquals(50_000L, y2025.expenseTotal)
+    assertEquals(280_000L, y2025.projectedEndingBalance(bundle.monthlyFee))
+
+    val y2026 = bundle.years[1]
+    assertEquals(2026, y2026.year)
+    assertEquals(280_000L, y2026.openingBalance)
+    assertEquals(listOf(1, 2, 3), y2026.duesMonths["D1-01"])
+    assertEquals(listOf(1, 4), y2026.duesMonths["D1-05"])
+    assertEquals(5, y2026.totalDuesCount)
+    assertEquals(50_000L, y2026.duesTotal(bundle.monthlyFee))
+    assertEquals(100_000L, y2026.otherIncomeTotal)
+    assertEquals(75_000L, y2026.expenseTotal)
+    assertEquals(355_000L, y2026.projectedEndingBalance(bundle.monthlyFee))
+  }
+
+  @Test
+  fun spreadsheetMigrationParser_parsesCsvChecklistAndCashflowAcrossYears() {
+    val checklistCsv =
+      """
+      No Rumah,Nama,No HP,Jan,Feb,Mar,Apr
+      D1-01,Loyo Baru,08123456789,Lunas,✓,,1
+      2,Wahyu,08198765432,Ya,v,false,
+      """.trimIndent()
+
+    val checklistBundle =
+      SpreadsheetMigrationParser.parseRawPayload(
+        rawInput = checklistCsv,
+        fallbackYear = 2026,
+        sourceLabel = "Checklist CSV",
+      )
+    assertEquals(1, checklistBundle.years.size)
+    assertEquals(listOf(1, 2, 4), checklistBundle.years[0].duesMonths["D1-01"])
+    assertEquals(listOf(1, 2), checklistBundle.years[0].duesMonths["D1-02"])
+    assertEquals("08123456789", checklistBundle.residentPhones["D1-01"])
+
+    val mutasiCsv =
+      """
+      Tanggal;Kategori;Keterangan;Masuk;Keluar
+      2025-12-20;Sumbangan Warga;Kas akhir tahun;150.000;0
+      05/01/2026;Kebersihan;Angkut sampah;0;Rp 60.000
+      """.trimIndent()
+
+    val mutasiBundle =
+      SpreadsheetMigrationParser.parseRawPayload(
+        rawInput = mutasiCsv,
+        fallbackYear = 2026,
+        sourceLabel = "Mutasi CSV",
+      )
+    assertEquals(2, mutasiBundle.years.size)
+    assertEquals(150_000L, mutasiBundle.years[0].otherIncomeTotal)
+    assertEquals(60_000L, mutasiBundle.years[1].expenseTotal)
+  }
+
+  @Test
+  fun spreadsheetMigrationParser_detectsHtmlAndAppsScriptPingWithSnippetHint() {
+    var htmlThrew = false
+    try {
+      SpreadsheetMigrationParser.parseRawPayload(
+        rawInput = "<!DOCTYPE html><html><body>Web App HTML</body></html>",
+        fallbackYear = 2026,
+      )
+    } catch (e: SpreadsheetParseException) {
+      htmlThrew = e.showSnippetHint
+    }
+    assertTrue(htmlThrew)
+
+    var pingThrew = false
+    try {
+      SpreadsheetMigrationParser.parseRawPayload(
+        rawInput = """{"ok":true,"pesan":"API Kas Warga Blok D1 aktif."}""",
+        fallbackYear = 2026,
+      )
+    } catch (e: SpreadsheetParseException) {
+      pingThrew = e.showSnippetHint
+    }
+    assertTrue(pingThrew)
+  }
+
+  @Test
+  fun spreadsheetMigrationParser_joinsRelationalCsvTablesAndPreservesPaidDates() {
+    val housesCsv =
+      """
+      id,house_number,block_name,resident_name
+      uuid-1,1,D1-01,Loyo
+      uuid-3,3,D1-03,Pakde Qomar
+      uuid-5,5,D1-05,Vero
+      uuid-13,13,D1-13,Rasyid
+      """.trimIndent()
+
+    val contactsCsv =
+      """
+      id,house_id,phone,updated_at
+      c1,uuid-1,,
+      c13,uuid-13,+6289667867344,2026-10-28T01:56:35.073Z
+      """.trimIndent()
+
+    val paymentsCsv =
+      """
+      id,house_id,payment_year,payment_month,amount_due,amount_paid,status,paid_at
+      p1,uuid-1,2026,10,10000,10000,lunas,2026-10-27
+      p2,uuid-3,2026,10,10000,10000,lunas,2026-10-27
+      p3,uuid-5,2026,10,10000,10000,lunas,2026-10-27
+      p4,uuid-13,2026,10,10000,10000,lunas,2026-10-27
+      p5,uuid-1,2026,11,10000,10000,lunas,2026-11-16
+      p6,uuid-3,2026,11,10000,10000,lunas,2026-11-16
+      p7,uuid-13,2026,11,10000,10000,lunas,2026-11-16
+      """.trimIndent()
+
+    val emptyExpensesCsv = "id,expense_date,description,amount,category,created_by"
+    val feeCsv =
+      """
+      id,monthly_fee,effective_from
+      f1,10000,2026-01-01
+      """.trimIndent()
+    val usersCsv = "username,full_name,role,salt,hash\nKETUA,Ketua Blok,ketua,s,h"
+
+    assertEquals(RelationalCsvTable.HOUSES, SpreadsheetMigrationParser.detectRelationalTable(housesCsv))
+    assertEquals(RelationalCsvTable.HOUSE_CONTACTS, SpreadsheetMigrationParser.detectRelationalTable(contactsCsv))
+    assertEquals(RelationalCsvTable.PAYMENTS, SpreadsheetMigrationParser.detectRelationalTable(paymentsCsv))
+    assertEquals(RelationalCsvTable.EXPENSES, SpreadsheetMigrationParser.detectRelationalTable(emptyExpensesCsv))
+    assertEquals(RelationalCsvTable.FEE_SETTINGS, SpreadsheetMigrationParser.detectRelationalTable(feeCsv))
+    assertEquals("users", SpreadsheetMigrationParser.detectUnsupportedAuthOrLogTable(usersCsv))
+
+    val bundle =
+      SpreadsheetMigrationParser.parseRelationalCsvTables(
+        tables =
+          mapOf(
+            RelationalCsvTable.HOUSES to housesCsv,
+            RelationalCsvTable.HOUSE_CONTACTS to contactsCsv,
+            RelationalCsvTable.PAYMENTS to paymentsCsv,
+            RelationalCsvTable.EXPENSES to emptyExpensesCsv,
+            RelationalCsvTable.FEE_SETTINGS to feeCsv,
+          ),
+        fallbackYear = 2026,
+      )
+
+    assertEquals(10_000L, bundle.monthlyFee)
+    assertEquals("Pakde Qomar", bundle.residents["D1-03"])
+    assertEquals("+6289667867344", bundle.residentPhones["D1-13"])
+    assertEquals(1, bundle.years.size)
+
+    val y2026 = bundle.years.first()
+    assertEquals(listOf(10, 11), y2026.duesMonths["D1-01"])
+    assertEquals(listOf(10), y2026.duesMonths["D1-05"])
+    assertEquals(7, y2026.totalDuesCount)
+    assertEquals(70_000L, y2026.duesTotal(bundle.monthlyFee))
+    assertEquals(0L, y2026.expenseTotal)
+
+    val octMillis = y2026.duesPaidDates["D1-01_10"]!!
+    val octCal = Calendar.getInstance().apply { timeInMillis = octMillis }
+    assertEquals(2026, octCal.get(Calendar.YEAR))
+    assertEquals(Calendar.OCTOBER, octCal.get(Calendar.MONTH))
+    assertEquals(27, octCal.get(Calendar.DAY_OF_MONTH))
+
+    val novMillis = y2026.duesPaidDates["D1-01_11"]!!
+    val novCal = Calendar.getInstance().apply { timeInMillis = novMillis }
+    assertEquals(2026, novCal.get(Calendar.YEAR))
+    assertEquals(Calendar.NOVEMBER, novCal.get(Calendar.MONTH))
+    assertEquals(16, novCal.get(Calendar.DAY_OF_MONTH))
+
+    var missingHousesThrew = false
+    try {
+      SpreadsheetMigrationParser.parseRawPayload(paymentsCsv, fallbackYear = 2026)
+    } catch (_: SpreadsheetParseException) {
+      missingHousesThrew = true
+    }
+    assertTrue(missingHousesThrew)
+  }
+
+  @Test
+  fun spreadsheetMigrationParser_parsesJsonDuesPaidDates() {
+    val json =
+      """
+      {
+        "monthlyFee": 10000,
+        "years": [
+          {
+            "year": 2026,
+            "openingBalance": 0,
+            "duesMonths": { "D1-01": [10, 11], "D1-05": [10] },
+            "duesPaidDates": { "D1-01_10": "2026-10-27", "D1-01_11": "2026-11-16" },
+            "transactions": []
+          }
+        ]
+      }
+      """.trimIndent()
+    val bundle = SpreadsheetMigrationParser.parseRawPayload(json, fallbackYear = 2026)
+    val y2026 = bundle.years.single()
+    assertEquals(3, y2026.totalDuesCount)
+    assertTrue(y2026.duesPaidDates.containsKey("D1-01_10"))
+    val cal = Calendar.getInstance().apply { timeInMillis = y2026.duesPaidDates["D1-01_11"]!! }
+    assertEquals(Calendar.NOVEMBER, cal.get(Calendar.MONTH))
+    assertEquals(16, cal.get(Calendar.DAY_OF_MONTH))
   }
 }

@@ -48,6 +48,7 @@ import com.example.ui.components.AccessRequestsManagementDialog
 import com.example.ui.components.AnnouncementsSection
 import com.example.ui.components.AppUpdateBannerCard
 import com.example.ui.components.BankingHeroBalanceCard
+import com.example.ui.components.BundledMigrationBannerCard
 import com.example.ui.components.EditPaymentInfoDialog
 import com.example.ui.components.MonthYearSelectorBar
 import com.example.ui.components.MonthlyCashflowBarChart
@@ -102,6 +103,8 @@ fun DashboardTab(
   onRejectAccessRequest: (request: AccessRequest, reason: String, onDone: (Result<Unit>) -> Unit) -> Unit,
   updateBannerDismissed: Boolean,
   onDismissUpdateBanner: () -> Unit,
+  hasBundledMigration: Boolean,
+  onOpenBundledMigration: () -> Unit,
 ) {
   val monthIncome = yearSummary.monthlyIncome[selectedMonth.toString()] ?: 0L
   val monthExpense = yearSummary.monthlyExpense[selectedMonth.toString()] ?: 0L
@@ -140,6 +143,18 @@ fun DashboardTab(
         visible = !updateBannerDismissed,
         onDismissForSession = onDismissUpdateBanner,
       )
+    }
+
+    if (isBendahara &&
+      hasBundledMigration &&
+      yearSummary.totalIncome == 0L &&
+      yearSummary.totalExpense == 0L
+    ) {
+      item {
+        BundledMigrationBannerCard(
+          onOpenBundledMigration = onOpenBundledMigration,
+        )
+      }
     }
 
     if (isBendahara && pendingAccessRequests.isNotEmpty()) {

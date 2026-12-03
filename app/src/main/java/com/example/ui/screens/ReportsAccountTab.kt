@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
@@ -126,6 +127,7 @@ fun ReportsAccountTab(
     onDone: (Result<Unit>) -> Unit,
   ) -> Unit,
   onRejectAccessRequest: (request: AccessRequest, reason: String, onDone: (Result<Unit>) -> Unit) -> Unit,
+  onOpenSpreadsheetMigration: () -> Unit,
   onSignOutGoogle: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -477,6 +479,16 @@ fun ReportsAccountTab(
               Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.width(8.dp))
               Text("Persetujuan Akses Warga (${pendingAccessRequests.size})")
+            }
+
+            OutlinedButton(
+              onClick = onOpenSpreadsheetMigration,
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("spreadsheet_import_button"),
+            ) {
+              Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(8.dp))
+              Text("Migrasi Data dari Spreadsheet")
             }
 
             OutlinedButton(

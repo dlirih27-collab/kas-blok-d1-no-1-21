@@ -59,6 +59,7 @@ import com.example.data.MonthlyTransactionsDoc
 import com.example.data.SessionRole
 import com.example.data.UiState
 import com.example.data.YearlyLedgerSummary
+import com.example.ui.components.SpreadsheetMigrationDialog
 import com.example.util.ReportGenerator
 import com.example.viewmodel.TreasuryViewModel
 import kotlinx.coroutines.launch
@@ -105,9 +106,13 @@ fun MainBankingShell(
   val selectedYear by viewModel.selectedYear.collectAsStateWithLifecycle()
   val selectedMonth by viewModel.selectedMonth.collectAsStateWithLifecycle()
   val isMutating by viewModel.isMutating.collectAsStateWithLifecycle()
+  val migrationUiState by viewModel.migrationUiState.collectAsStateWithLifecycle()
+  val stagedRelationalTables by viewModel.relationalCsvTables.collectAsStateWithLifecycle()
+  val hasBundledMigration by viewModel.hasBundledMigration.collectAsStateWithLifecycle()
 
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(Unit) {
+    viewModel.checkBundledMigration(context)
     viewModel.snackbarEvents.collect { message ->
       snackbarHostState.showSnackbar(message)
     }
@@ -237,6 +242,7 @@ fun MainBankingShell(
 
   var activeTab by remember { mutableIntStateOf(0) }
   var updateBannerDismissed by remember { mutableStateOf(false) }
+  var showSpreadsheetMigrationDialog by remember { mutableStateOf(false) }
   BackHandler(enabled = activeTab != 0) { activeTab = 0 }
 
   LaunchedEffect(sessionRole, ledgerConfig.appUpdate) {
@@ -373,6 +379,11 @@ fun MainBankingShell(
                   onRejectAccessRequest = viewModel::rejectAccessRequest,
                   updateBannerDismissed = updateBannerDismissed,
                   onDismissUpdateBanner = { updateBannerDismissed = true },
+                  hasBundledMigration = hasBundledMigration,
+                  onOpenBundledMigration = {
+                    viewModel.loadMigrationFromBundledAsset(context, selectedYear, ledgerConfig)
+                    showSpreadsheetMigrationDialog = true
+                  },
                 )
 
               1 ->
@@ -441,6 +452,10 @@ fun MainBankingShell(
                   onSaveAppUpdateInfo = viewModel::updateAppUpdateInfo,
                   onApproveAccessRequest = viewModel::approveAccessRequest,
                   onRejectAccessRequest = viewModel::rejectAccessRequest,
+                  onOpenSpreadsheetMigration = {
+                    viewModel.resetMigrationState()
+                    showSpreadsheetMigrationDialog = true
+                  },
                   onSignOutGoogle = handleGoogleSignOut,
                 )
             }
@@ -448,5 +463,41 @@ fun MainBankingShell(
         }
       }
     }
+  }
+
+  if (showSpreadsheetMigrationDialog && isBendahara) {
+    SpreadsheetMigrationDialog(
+      initialYear = selectedYear,
+      migrationState = migrationUiState,
+      stagedRelationalTables = stagedRelationalTables,
+      hasBundledMigration = hasBundledMigration,
+      isMutating = isMutating,
+      onFetchAppsScript = { url, fallbackYear ->
+        viewModel.fetchMigrationFromAppsScript(context, url, fallbackYear, ledgerConfig)
+      },
+      onParseTextOrCsv = { rawText, sourceLabel, fallbackYear ->
+        viewModel.loadMigrationFromTextOrCsv(rawText, sourceLabel, fallbackYear, ledgerConfig)
+      },
+      onPickFiles = { files, fallbackYear ->
+        viewModel.handleSelectedMigrationFiles(files, fallbackYear, ledgerConfig)
+      },
+      onProcessRelationalCsv = { fallbackYear ->
+        viewModel.processStagedRelationalCsv(fallbackYear, ledgerConfig)
+      },
+      onClearRelationalCsv = viewModel::clearRelationalCsvTables,
+      onLoadBundledAsset = { fallbackYear ->
+        viewModel.loadMigrationFromBundledAsset(context, fallbackYear, ledgerConfig)
+      },
+      onConfirmApply = { bundle, onDone ->
+        viewModel.applySpreadsheetMigration(bundle) { res ->
+          if (res.isSuccess) onDone()
+        }
+      },
+      onResetToInput = viewModel::resetMigrationState,
+      onDismiss = {
+        viewModel.resetMigrationState()
+        showSpreadsheetMigrationDialog = false
+      },
+    )
   }
 }

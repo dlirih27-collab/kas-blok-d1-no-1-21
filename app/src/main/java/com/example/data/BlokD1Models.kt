@@ -18,7 +18,7 @@ object BlokD1Directory {
   val defaultResidents: List<Pair<String, String>> = listOf(
     "D1-01" to "Loyo",
     "D1-02" to "Wahyu",
-    "D1-03" to "Komar",
+    "D1-03" to "Pakde Qomar",
     "D1-04" to "Ardi",
     "D1-05" to "Vero",
     "D1-06" to "Rahes",

@@ -12,6 +12,9 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
@@ -1361,6 +1364,198 @@ class TreasuryRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.DELETE, ref.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun applySpreadsheetMigration(bundle: SpreadsheetMigrationBundle): Result<Unit> {
+    if (bundle.years.isEmpty()) {
+      return Result.failure(IllegalArgumentException("Tidak ada data tahun untuk dimigrasi."))
+    }
+    val firstYearRef = yearRef(bundle.years.first().year)
+    return try {
+      val uid = requireUserId()
+      require(bundle.monthlyFee in 1_000L..10_000_000L) { "Tarif iuran tidak valid." }
+      require(bundle.residents.size in 1..30) { "Jumlah data rumah tidak valid." }
+      bundle.years.forEach { yr ->
+        require(yr.year in 2020..2100) { "Tahun kas tidak valid: ${yr.year}." }
+        require(yr.openingBalance >= 0L) { "Saldo awal tahun ${yr.year} tidak boleh negatif." }
+      }
+
+      data class YearSnapshots(
+        val importData: SpreadsheetYearImport,
+        val yearSnap: DocumentSnapshot,
+        val monthSnaps: List<Pair<Int, DocumentSnapshot>>,
+      )
+
+      val (ledgerSnap, allYearSnaps) =
+        coroutineScope {
+          val ledgerDef = async { ledgerRef.get().await() }
+          val yearDefs =
+            bundle.years.map { yr ->
+              async {
+                val ySnap = yearRef(yr.year).get().await()
+                val mSnaps = (1..12).map { m -> async { m to monthRef(yr.year, m).get().await() } }.awaitAll()
+                YearSnapshots(yr, ySnap, mSnaps)
+              }
+            }
+          ledgerDef.await() to yearDefs.awaitAll()
+        }
+
+      if (!ledgerSnap.exists()) {
+        throw IllegalStateException("Dokumen utama Kas Blok D1 belum tersedia.")
+      }
+
+      val writeOps = mutableListOf<com.google.firebase.firestore.WriteBatch.() -> Unit>()
+
+      // Preserve owner locks, memberUids, PIN, backup treasurers, paymentInfo, and appUpdate
+      writeOps.add {
+        update(
+          ledgerRef,
+          mapOf(
+            "residents" to bundle.residents,
+            "residentPhones" to bundle.residentPhones,
+            "monthlyFee" to bundle.monthlyFee,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      }
+
+      for ((yearImport, yearSnap, monthSnaps) in allYearSnaps) {
+        val y = yearImport.year
+        val effectiveFee = (yearImport.explicitMonthlyFee ?: bundle.monthlyFee).coerceIn(1_000L, 10_000_000L)
+        val yearCreatedAt = yearSnap.getTimestamp("createdAt")
+
+        val normalizedDuesMonths = mutableMapOf<String, List<Long>>()
+        for (houseId in BlokD1Directory.houseIds) {
+          val months = yearImport.duesMonths[houseId]?.filter { it in 1..12 }?.distinct()?.sorted().orEmpty()
+          if (months.isNotEmpty()) {
+            normalizedDuesMonths[houseId] = months.map { it.toLong() }
+          }
+        }
+
+        val monthlyIncome = mutableMapOf<String, Long>()
+        val monthlyExpense = mutableMapOf<String, Long>()
+        val categoryExpenses = mutableMapOf<String, Long>()
+        var totalDuesCount = 0
+        var totalOtherIncome = 0L
+        var totalExpense = 0L
+
+        for ((month, monthSnap) in monthSnaps) {
+          val monthKey = BlokD1Directory.formatMonthKey(y, month)
+          val monthCreatedAt = monthSnap.getTimestamp("createdAt")
+          val combinedTxs = mutableListOf<CashTransaction>()
+
+          val duesCal =
+            java.util.Calendar.getInstance().apply {
+              set(java.util.Calendar.YEAR, y)
+              set(java.util.Calendar.MONTH, month - 1)
+              set(java.util.Calendar.DAY_OF_MONTH, 10)
+              set(java.util.Calendar.HOUR_OF_DAY, 9)
+              set(java.util.Calendar.MINUTE, 0)
+              set(java.util.Calendar.SECOND, 0)
+              set(java.util.Calendar.MILLISECOND, 0)
+            }
+          val duesMillis = duesCal.timeInMillis
+
+          for (houseId in BlokD1Directory.houseIds) {
+            if (month in yearImport.duesMonths[houseId].orEmpty()) {
+              totalDuesCount++
+              val paidDateMillis = yearImport.duesPaidDates["${houseId}_$month"] ?: duesMillis
+              combinedTxs.add(
+                CashTransaction(
+                  txId = "dues_${y}_${month}_$houseId",
+                  type = TransactionType.DUES.name,
+                  category = "Iuran Warga",
+                  amount = effectiveFee,
+                  houseId = houseId,
+                  residentName = bundle.residents[houseId] ?: houseId,
+                  note = "Iuran ${BlokD1Directory.monthNamesFull[month - 1]} $y",
+                  hasReceipt = false,
+                  dateMillis = paidDateMillis,
+                  createdBy = uid,
+                )
+              )
+            }
+          }
+
+          val extras = yearImport.extraTransactionsByMonth[month].orEmpty()
+          for (extra in extras) {
+            val cleanTx = extra.copy(createdBy = uid)
+            combinedTxs.add(cleanTx)
+            if (cleanTx.parsedType == TransactionType.OTHER_INCOME) {
+              totalOtherIncome += cleanTx.amount
+            } else if (cleanTx.parsedType == TransactionType.EXPENSE) {
+              totalExpense += cleanTx.amount
+              val cat =
+                if (categoryExpenses.size >= 19 && cleanTx.category !in categoryExpenses) "Lainnya"
+                else cleanTx.category
+              categoryExpenses[cat] = (categoryExpenses[cat] ?: 0L) + cleanTx.amount
+            }
+          }
+
+          require(combinedTxs.size <= 250) {
+            "Bulan ${BlokD1Directory.monthNamesFull[month - 1]} $y melebihi batas maksimal 250 mutasi."
+          }
+
+          val sortedTxs = combinedTxs.sortedByDescending { it.dateMillis }
+          val mIncome = sortedTxs.filter { it.parsedType != TransactionType.EXPENSE }.sumOf { it.amount }
+          val mExpense = sortedTxs.filter { it.parsedType == TransactionType.EXPENSE }.sumOf { it.amount }
+          if (mIncome > 0L) monthlyIncome[month.toString()] = mIncome
+          if (mExpense > 0L) monthlyExpense[month.toString()] = mExpense
+
+          val mRef = monthRef(y, month)
+          val txMaps = sortedTxs.map { it.toFirestoreMap() }
+          writeOps.add {
+            set(
+              mRef,
+              mapOf(
+                "monthKey" to monthKey,
+                "year" to y.toLong(),
+                "month" to month.toLong(),
+                "transactions" to txMaps,
+                "updatedBy" to uid,
+                "createdAt" to (monthCreatedAt ?: FieldValue.serverTimestamp()),
+                "updatedAt" to FieldValue.serverTimestamp(),
+              ),
+            )
+          }
+        }
+
+        val totalDuesIncome = totalDuesCount.toLong() * effectiveFee
+        val yRef = yearRef(y)
+        writeOps.add {
+          set(
+            yRef,
+            mapOf(
+              "year" to y.toLong(),
+              "openingBalance" to yearImport.openingBalance,
+              "duesMonths" to normalizedDuesMonths,
+              "monthlyIncome" to monthlyIncome,
+              "monthlyExpense" to monthlyExpense,
+              "categoryExpenses" to categoryExpenses,
+              "totalDuesIncome" to totalDuesIncome,
+              "totalOtherIncome" to totalOtherIncome,
+              "totalExpense" to totalExpense,
+              "updatedBy" to uid,
+              "createdAt" to (yearCreatedAt ?: FieldValue.serverTimestamp()),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+          )
+        }
+      }
+
+      for (chunk in writeOps.chunked(400)) {
+        val batch = db.batch()
+        chunk.forEach { op -> batch.op() }
+        batch.commit().await()
+      }
+
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, firstYearRef.path)
       Result.failure(e)
     }
   }

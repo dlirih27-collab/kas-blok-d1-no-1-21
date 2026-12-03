@@ -1,19 +1,26 @@
 package com.example.viewmodel
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AccessCheckResult
 import com.example.data.AccessRequest
 import com.example.data.AppUpdateInfo
+import com.example.data.AppsScriptSyncClient
 import com.example.data.BlockAnnouncement
 import com.example.data.BlokD1Directory
 import com.example.data.CashTransaction
 import com.example.data.LedgerConfig
+import com.example.data.MigrationUiState
 import com.example.data.MonthlyTransactionsDoc
 import com.example.data.PaymentInfo
 import com.example.data.PinSecurity
+import com.example.data.RelationalCsvTable
 import com.example.data.SessionRole
+import com.example.data.SpreadsheetMigrationBundle
+import com.example.data.SpreadsheetMigrationParser
+import com.example.data.SpreadsheetParseException
 import com.example.data.TransactionType
 import com.example.data.TreasuryRepository
 import com.example.data.UiState
@@ -65,6 +72,17 @@ class TreasuryViewModel(
 
   private val _isMutating = MutableStateFlow(false)
   val isMutating: StateFlow<Boolean> = _isMutating.asStateFlow()
+
+  private val _migrationUiState = MutableStateFlow<MigrationUiState>(MigrationUiState.Idle)
+  val migrationUiState: StateFlow<MigrationUiState> = _migrationUiState.asStateFlow()
+
+  private val _relationalCsvTables =
+    MutableStateFlow<Map<RelationalCsvTable, String>>(emptyMap())
+  val relationalCsvTables: StateFlow<Map<RelationalCsvTable, String>> =
+    _relationalCsvTables.asStateFlow()
+
+  private val _hasBundledMigration = MutableStateFlow(false)
+  val hasBundledMigration: StateFlow<Boolean> = _hasBundledMigration.asStateFlow()
 
   private val _isReady = MutableStateFlow(false)
   private var syncedVersionCode: Long = -1L
@@ -833,6 +851,272 @@ class TreasuryViewModel(
         onSuccess = { _snackbarEvents.tryEmit("Pengumuman dihapus.") },
         onFailure = { _snackbarEvents.tryEmit(it.localizedMessage ?: "Gagal menghapus pengumuman.") },
       )
+    }
+  }
+
+  fun checkBundledMigration(context: Context) {
+    _hasBundledMigration.value =
+      AppsScriptSyncClient.loadBundledMigrationAssetIfPresent(context) != null
+  }
+
+  fun resetMigrationState() {
+    _migrationUiState.value = MigrationUiState.Idle
+    _relationalCsvTables.value = emptyMap()
+  }
+
+  fun clearRelationalCsvTables() {
+    _relationalCsvTables.value = emptyMap()
+    if (_migrationUiState.value is MigrationUiState.Error) {
+      _migrationUiState.value = MigrationUiState.Idle
+    }
+  }
+
+  fun loadMigrationFromBundledAsset(
+    context: Context,
+    fallbackYear: Int,
+    ledgerConfig: LedgerConfig,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    val raw = AppsScriptSyncClient.loadBundledMigrationAssetIfPresent(context)
+    if (raw == null) {
+      _migrationUiState.value = MigrationUiState.Error("Data awal Okt–Nov 2026 tidak ditemukan di aplikasi.")
+      return
+    }
+    loadMigrationFromTextOrCsv(
+      rawText = raw,
+      sourceLabel = "Data Okt–Nov 2026",
+      fallbackYear = fallbackYear,
+      ledgerConfig = ledgerConfig,
+    )
+  }
+
+  fun fetchMigrationFromAppsScript(
+    context: Context,
+    url: String,
+    fallbackYear: Int,
+    ledgerConfig: LedgerConfig,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) {
+      _migrationUiState.value =
+        MigrationUiState.Error("Hanya Bendahara yang dapat menarik data migrasi.")
+      return
+    }
+    val cleanUrl = url.trim()
+    if (!cleanUrl.startsWith("https://")) {
+      _migrationUiState.value =
+        MigrationUiState.Error("Link Web App Apps Script wajib diawali https://.")
+      return
+    }
+    viewModelScope.launch {
+      _migrationUiState.value = MigrationUiState.Fetching("Menghubungi Google Apps Script...")
+      val fetchRes = AppsScriptSyncClient.fetchFromAppsScript(cleanUrl)
+      fetchRes.fold(
+        onSuccess = { body ->
+          AppsScriptSyncClient.saveUrl(context, cleanUrl)
+          parseAndEmitMigrationBundle(
+            rawText = body,
+            sourceLabel = "Apps Script Web App",
+            fallbackYear = fallbackYear,
+            ledgerConfig = ledgerConfig,
+          )
+        },
+        onFailure = { err ->
+          _migrationUiState.value =
+            MigrationUiState.Error(
+              message = err.localizedMessage ?: "Gagal menghubungi server Apps Script.",
+              showSnippetHint = true,
+            )
+        },
+      )
+    }
+  }
+
+  fun handleSelectedMigrationFiles(
+    files: List<Pair<String, String>>,
+    fallbackYear: Int,
+    ledgerConfig: LedgerConfig,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) {
+      _migrationUiState.value =
+        MigrationUiState.Error("Hanya Bendahara yang dapat mengimpor data kas.")
+      return
+    }
+    if (files.isEmpty()) return
+
+    val detectedRelational = linkedMapOf<RelationalCsvTable, String>()
+    val ignoredAuthNames = mutableListOf<String>()
+    val standaloneFiles = mutableListOf<Pair<String, String>>()
+
+    for ((name, text) in files) {
+      val rel = SpreadsheetMigrationParser.detectRelationalTable(text)
+      if (rel != null) {
+        detectedRelational[rel] = text
+        continue
+      }
+      val ignored = SpreadsheetMigrationParser.detectUnsupportedAuthOrLogTable(text)
+      if (ignored != null) {
+        ignoredAuthNames.add(ignored)
+        continue
+      }
+      standaloneFiles.add(name to text)
+    }
+
+    if (detectedRelational.isNotEmpty()) {
+      val combined = _relationalCsvTables.value + detectedRelational
+      _relationalCsvTables.value = combined
+      _migrationUiState.value = MigrationUiState.Idle
+      val hasHouses = RelationalCsvTable.HOUSES in combined
+      val readyForAutoPreview =
+        (files.size > 1 && hasHouses) ||
+          (combined.size == 1 && RelationalCsvTable.EXPENSES in combined && files.size == 1)
+      if (readyForAutoPreview) {
+        processStagedRelationalCsv(fallbackYear, ledgerConfig)
+      }
+      return
+    }
+
+    if (standaloneFiles.isNotEmpty()) {
+      val (name, text) = standaloneFiles.first()
+      parseAndEmitMigrationBundle(
+        rawText = text,
+        sourceLabel = "File $name",
+        fallbackYear = fallbackYear,
+        ledgerConfig = ledgerConfig,
+      )
+      return
+    }
+
+    if (ignoredAuthNames.isNotEmpty()) {
+      _migrationUiState.value =
+        MigrationUiState.Error(
+          "File (${ignoredAuthNames.distinct().joinToString(", ")}) hanya berisi data login/log web lama dan tidak perlu dimasukkan ke Kas Blok D1."
+        )
+    }
+  }
+
+  fun processStagedRelationalCsv(
+    fallbackYear: Int,
+    ledgerConfig: LedgerConfig,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) {
+      _migrationUiState.value =
+        MigrationUiState.Error("Hanya Bendahara yang dapat mengimpor data kas.")
+      return
+    }
+    val staged = _relationalCsvTables.value
+    try {
+      val baseResidents =
+        BlokD1Directory.defaultResidentMap.toMutableMap().apply { putAll(ledgerConfig.residents) }
+      val bundle =
+        SpreadsheetMigrationParser.parseRelationalCsvTables(
+          tables = staged,
+          fallbackYear = fallbackYear,
+          baseResidents = baseResidents,
+          basePhones = ledgerConfig.residentPhones,
+          defaultMonthlyFee = ledgerConfig.monthlyFee,
+          sourceLabel = "Multi-File CSV (${staged.size} tabel)",
+        )
+      _migrationUiState.value = MigrationUiState.PreviewReady(bundle)
+    } catch (e: SpreadsheetParseException) {
+      _migrationUiState.value =
+        MigrationUiState.Error(
+          message = e.message ?: "Tabel CSV belum lengkap atau tidak dapat digabung.",
+          showSnippetHint = e.showSnippetHint,
+        )
+    } catch (e: Exception) {
+      _migrationUiState.value =
+        MigrationUiState.Error(
+          message = e.localizedMessage ?: "Gagal memproses gabungan tabel CSV.",
+          showSnippetHint = false,
+        )
+    }
+  }
+
+  fun loadMigrationFromTextOrCsv(
+    rawText: String,
+    sourceLabel: String,
+    fallbackYear: Int,
+    ledgerConfig: LedgerConfig,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) {
+      _migrationUiState.value =
+        MigrationUiState.Error("Hanya Bendahara yang dapat mengimpor data kas.")
+      return
+    }
+    parseAndEmitMigrationBundle(
+      rawText = rawText,
+      sourceLabel = sourceLabel,
+      fallbackYear = fallbackYear,
+      ledgerConfig = ledgerConfig,
+    )
+  }
+
+  private fun parseAndEmitMigrationBundle(
+    rawText: String,
+    sourceLabel: String,
+    fallbackYear: Int,
+    ledgerConfig: LedgerConfig,
+  ) {
+    try {
+      val baseResidents =
+        BlokD1Directory.defaultResidentMap.toMutableMap().apply { putAll(ledgerConfig.residents) }
+      val bundle =
+        SpreadsheetMigrationParser.parseRawPayload(
+          rawInput = rawText,
+          fallbackYear = fallbackYear,
+          baseResidents = baseResidents,
+          basePhones = ledgerConfig.residentPhones,
+          defaultMonthlyFee = ledgerConfig.monthlyFee,
+          sourceLabel = sourceLabel,
+        )
+      _migrationUiState.value = MigrationUiState.PreviewReady(bundle)
+    } catch (e: SpreadsheetParseException) {
+      _migrationUiState.value =
+        MigrationUiState.Error(
+          message = e.message ?: "Format data Spreadsheet tidak dikenali.",
+          showSnippetHint = e.showSnippetHint,
+        )
+    } catch (e: Exception) {
+      _migrationUiState.value =
+        MigrationUiState.Error(
+          message = e.localizedMessage ?: "Gagal memproses data Spreadsheet.",
+          showSnippetHint = false,
+        )
+    }
+  }
+
+  fun applySpreadsheetMigration(
+    bundle: SpreadsheetMigrationBundle,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) {
+      onDone(Result.failure(IllegalStateException("Hanya Bendahara yang dapat menimpa data kas.")))
+      return
+    }
+    viewModelScope.launch {
+      _isMutating.value = true
+      _migrationUiState.value =
+        MigrationUiState.Applying("Menyimpan ${bundle.years.size} tahun data ke cloud...")
+      val res = repository.applySpreadsheetMigration(bundle)
+      _isMutating.value = false
+      res.fold(
+        onSuccess = {
+          bundle.years.lastOrNull()?.let { _selectedYear.value = it.year }
+          _migrationUiState.value = MigrationUiState.Idle
+          _relationalCsvTables.value = emptyMap()
+          val yearRange =
+            if (bundle.years.size == 1) "tahun ${bundle.years.first().year}"
+            else "${bundle.years.size} tahun (${bundle.years.first().year}–${bundle.years.last().year})"
+          _snackbarEvents.tryEmit(
+            "Migrasi $yearRange berhasil (${bundle.totalTransactionsCount} catatan iuran & mutasi)."
+          )
+        },
+        onFailure = { err ->
+          _migrationUiState.value =
+            MigrationUiState.Error(err.localizedMessage ?: "Gagal menyimpan migrasi ke Firestore.")
+        },
+      )
+      onDone(res)
     }
   }
 
