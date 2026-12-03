@@ -104,6 +104,9 @@ test("Unauthenticated user cannot read or write any collection including accessR
   await assertFails(
     unauthDb.collection("ledgers").doc(LEDGER_ID).collection("announcements").get()
   );
+  await assertFails(
+    unauthDb.collection("ledgers").doc(LEDGER_ID).collection("tenants").get()
+  );
   await assertFails(unauthDb.collection("users").doc(WARGA_UID).get());
   await assertFails(unauthDb.collection("accessRequests").doc(WARGA_UID).get());
   await assertFails(unauthDb.collection("accessRequests").get());
@@ -644,4 +647,125 @@ test("User session profile strict owner isolation and timestamp checks", async (
   );
 
   await assertFails(outsiderDb.collection("users").doc(WARGA_UID).get());
+});
+
+test("House tenant history subcollection allows member reads and treasurer-only writes with strict validation", async () => {
+  const adminDb = authedDb(ADMIN_UID, ADMIN_EMAIL);
+  const backupDb = authedDb(BACKUP_UID, BACKUP_EMAIL);
+  const wargaDb = authedDb(WARGA_UID, WARGA_EMAIL);
+  const outsiderDb = authedDb(OUTSIDER_UID, OUTSIDER_EMAIL);
+  const created = pastDate(10000);
+
+  await assertSucceeds(
+    adminDb
+      .collection("ledgers")
+      .doc(LEDGER_ID)
+      .set({
+        title: "Kas Warga Blok D1",
+        monthlyFee: 10000,
+        treasurerUid: ADMIN_UID,
+        treasurerEmail: ADMIN_EMAIL,
+        backupTreasurerEmails: [BACKUP_EMAIL],
+        pinHash: VALID_PIN_HASH,
+        pinSalt: VALID_PIN_SALT,
+        pinConfigured: true,
+        memberUids: [ADMIN_UID, WARGA_UID],
+        houseOwnerUids: { "D1-05": WARGA_UID },
+        houseOwnerEmails: { "D1-05": WARGA_EMAIL },
+        residents: DEFAULT_RESIDENTS,
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // Treasurer creates valid tenant history record
+  await assertSucceeds(
+    backupDb
+      .collection("ledgers")
+      .doc(LEDGER_ID)
+      .collection("tenants")
+      .doc("ten_1")
+      .set({
+        id: "ten_1",
+        houseId: "D1-05",
+        residentName: "Budi Lama",
+        phone: "081234567890",
+        previousEmail: "budi@example.com",
+        periodLabel: "Jan–Sep 2026",
+        status: "ended",
+        movedInMillis: 0,
+        movedOutMillis: Date.now() - 10000,
+        note: "Pindah kerja luar kota",
+        updatedBy: BACKUP_UID,
+        createdAt: pastDate(5000),
+        updatedAt: pastDate(5000),
+      })
+  );
+
+  // Invalid houseId rejected even for treasurer
+  await assertFails(
+    adminDb
+      .collection("ledgers")
+      .doc(LEDGER_ID)
+      .collection("tenants")
+      .doc("ten_bad")
+      .set({
+        id: "ten_bad",
+        houseId: "D1-99",
+        residentName: "Invalid House",
+        phone: "",
+        previousEmail: "",
+        periodLabel: "",
+        status: "ended",
+        movedInMillis: 0,
+        movedOutMillis: Date.now(),
+        note: "",
+        updatedBy: ADMIN_UID,
+        createdAt: pastDate(4000),
+        updatedAt: pastDate(4000),
+      })
+  );
+
+  // Approved warga CAN list/get tenant history, CANNOT write or delete
+  await assertSucceeds(
+    wargaDb.collection("ledgers").doc(LEDGER_ID).collection("tenants").get()
+  );
+  await assertSucceeds(
+    wargaDb.collection("ledgers").doc(LEDGER_ID).collection("tenants").doc("ten_1").get()
+  );
+  await assertFails(
+    wargaDb
+      .collection("ledgers")
+      .doc(LEDGER_ID)
+      .collection("tenants")
+      .doc("ten_warga")
+      .set({
+        id: "ten_warga",
+        houseId: "D1-05",
+        residentName: "Spoof",
+        phone: "",
+        previousEmail: "",
+        periodLabel: "",
+        status: "ended",
+        movedInMillis: 0,
+        movedOutMillis: Date.now(),
+        note: "",
+        updatedBy: WARGA_UID,
+        createdAt: pastDate(2000),
+        updatedAt: pastDate(2000),
+      })
+  );
+  await assertFails(
+    wargaDb.collection("ledgers").doc(LEDGER_ID).collection("tenants").doc("ten_1").delete()
+  );
+
+  // Outsider CANNOT list or read tenant history
+  await assertFails(
+    outsiderDb.collection("ledgers").doc(LEDGER_ID).collection("tenants").get()
+  );
+
+  // Treasurer CAN delete tenant history
+  await assertSucceeds(
+    adminDb.collection("ledgers").doc(LEDGER_ID).collection("tenants").doc("ten_1").delete()
+  );
 });

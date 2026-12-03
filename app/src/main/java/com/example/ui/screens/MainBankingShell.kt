@@ -103,6 +103,7 @@ fun MainBankingShell(
   val monthDocState by viewModel.monthDocState.collectAsStateWithLifecycle()
   val qrisBase64 by viewModel.qrisBase64State.collectAsStateWithLifecycle()
   val announcements by viewModel.announcementsState.collectAsStateWithLifecycle()
+  val tenantHistory by viewModel.tenantHistoryState.collectAsStateWithLifecycle()
   val selectedYear by viewModel.selectedYear.collectAsStateWithLifecycle()
   val selectedMonth by viewModel.selectedMonth.collectAsStateWithLifecycle()
   val isMutating by viewModel.isMutating.collectAsStateWithLifecycle()
@@ -390,6 +391,7 @@ fun MainBankingShell(
                 DuesTab(
                   ledgerConfig = ledgerConfig,
                   yearSummary = yearSummary,
+                  tenantHistory = tenantHistory,
                   selectedYear = selectedYear,
                   selectedMonth = selectedMonth,
                   sessionRole = sessionRole,
@@ -407,6 +409,9 @@ fun MainBankingShell(
                     viewModel.payMultipleMonths(houseId, name, months, ledgerConfig.monthlyFee)
                   },
                   onUpdateResidentContact = viewModel::updateResidentContact,
+                  onSwitchHouseTenant = viewModel::switchHouseTenant,
+                  onSavePastTenantRecord = viewModel::savePastTenantRecord,
+                  onDeleteTenantHistoryRecord = viewModel::deleteTenantHistoryRecord,
                   onUpdateSelfHousePhone = viewModel::updateSelfHousePhone,
                 )
 

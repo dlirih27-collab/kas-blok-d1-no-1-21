@@ -11,6 +11,7 @@ import com.example.data.AppsScriptSyncClient
 import com.example.data.BlockAnnouncement
 import com.example.data.BlokD1Directory
 import com.example.data.CashTransaction
+import com.example.data.HouseTenantRecord
 import com.example.data.LedgerConfig
 import com.example.data.MigrationUiState
 import com.example.data.MonthlyTransactionsDoc
@@ -192,6 +193,27 @@ class TreasuryViewModel(
             .catch { error ->
               val root = unwrapFirestoreError(error) ?: throw error
               Log.w(TAG, "Error observing announcements", root)
+              emit(emptyList())
+            }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList(),
+      )
+
+  val tenantHistoryState: StateFlow<List<HouseTenantRecord>> =
+    _isReady
+      .flatMapLatest { ready ->
+        if (!ready) {
+          flowOf(emptyList())
+        } else {
+          repository
+            .observeTenantHistory()
+            .catch { error ->
+              val root = unwrapFirestoreError(error) ?: throw error
+              Log.w(TAG, "Error observing tenant history", root)
               emit(emptyList())
             }
         }
@@ -798,6 +820,79 @@ class TreasuryViewModel(
         _snackbarEvents.tryEmit("Data kontak $houseId ($newName) berhasil diperbarui.")
       }
       onDone(res)
+    }
+  }
+
+  fun switchHouseTenant(
+    houseId: String,
+    newName: String,
+    newPhone: String,
+    oldPeriodLabel: String,
+    oldNote: String,
+    resetOwnerLock: Boolean,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res =
+        repository.switchHouseTenant(
+          houseId = houseId,
+          newName = newName,
+          newPhone = newPhone,
+          oldPeriodLabel = oldPeriodLabel,
+          oldNote = oldNote,
+          resetOwnerLock = resetOwnerLock,
+        )
+      _isMutating.value = false
+      if (res.isSuccess) {
+        _snackbarEvents.tryEmit(
+          "Pengontrak $houseId diganti ke $newName; nama & nomor HP sebelumnya tersimpan di riwayat."
+        )
+      }
+      onDone(res)
+    }
+  }
+
+  fun savePastTenantRecord(
+    id: String?,
+    houseId: String,
+    residentName: String,
+    phone: String,
+    periodLabel: String,
+    note: String,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res =
+        repository.saveTenantHistoryRecord(
+          id = id,
+          houseId = houseId,
+          residentName = residentName,
+          phone = phone,
+          periodLabel = periodLabel,
+          note = note,
+        )
+      _isMutating.value = false
+      if (res.isSuccess) {
+        _snackbarEvents.tryEmit("Riwayat pengontrak $houseId ($residentName) berhasil disimpan.")
+      }
+      onDone(res)
+    }
+  }
+
+  fun deleteTenantHistoryRecord(recordId: String) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.deleteTenantHistoryRecord(recordId)
+      _isMutating.value = false
+      res.fold(
+        onSuccess = { _snackbarEvents.tryEmit("Catatan riwayat pengontrak dihapus.") },
+        onFailure = { _snackbarEvents.tryEmit(it.localizedMessage ?: "Gagal menghapus riwayat pengontrak.") },
+      )
     }
   }
 

@@ -369,6 +369,37 @@ data class BlockAnnouncement(
 
 @Keep
 @IgnoreExtraProperties
+data class HouseTenantRecord(
+  @DocumentId val docId: String = "",
+  val id: String = "",
+  val houseId: String = "",
+  val residentName: String = "",
+  val phone: String = "",
+  val previousEmail: String = "",
+  val periodLabel: String = "",
+  val status: String = "ended",
+  val movedInMillis: Long = 0L,
+  val movedOutMillis: Long = 0L,
+  val note: String = "",
+  val updatedBy: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  val effectiveId: String
+    get() = id.ifBlank { docId }
+
+  fun matchesQuery(normalizedQuery: String): Boolean {
+    if (normalizedQuery.isEmpty()) return true
+    return residentName.lowercase().contains(normalizedQuery) ||
+      phone.lowercase().contains(normalizedQuery) ||
+      periodLabel.lowercase().contains(normalizedQuery) ||
+      note.lowercase().contains(normalizedQuery) ||
+      previousEmail.lowercase().contains(normalizedQuery)
+  }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class UserSessionProfile(
   @DocumentId val id: String = "",
   val userId: String = "",

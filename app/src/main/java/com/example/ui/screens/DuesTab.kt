@@ -18,20 +18,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,6 +46,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.BlokD1Directory
+import com.example.data.HouseTenantRecord
 import com.example.data.LedgerConfig
 import com.example.data.PhoneFormat
 import com.example.data.SessionRole
@@ -80,12 +88,19 @@ import com.example.ui.theme.Emerald600
 import com.example.ui.theme.Emerald900
 import com.example.util.ContactLauncher
 import com.example.util.CurrencyFormat
+import java.util.Calendar
+
+private data class PastTenantEditTarget(
+  val houseId: String,
+  val existing: HouseTenantRecord? = null,
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DuesTab(
   ledgerConfig: LedgerConfig,
   yearSummary: YearlyLedgerSummary,
+  tenantHistory: List<HouseTenantRecord>,
   selectedYear: Int,
   selectedMonth: Int,
   sessionRole: SessionRole,
@@ -103,6 +118,25 @@ fun DuesTab(
     resetOwnerLock: Boolean,
     onDone: (Result<Unit>) -> Unit,
   ) -> Unit,
+  onSwitchHouseTenant: (
+    houseId: String,
+    newName: String,
+    newPhone: String,
+    oldPeriodLabel: String,
+    oldNote: String,
+    resetOwnerLock: Boolean,
+    onDone: (Result<Unit>) -> Unit,
+  ) -> Unit,
+  onSavePastTenantRecord: (
+    id: String?,
+    houseId: String,
+    residentName: String,
+    phone: String,
+    periodLabel: String,
+    note: String,
+    onDone: (Result<Unit>) -> Unit,
+  ) -> Unit,
+  onDeleteTenantHistoryRecord: (recordId: String) -> Unit,
   onUpdateSelfHousePhone: (houseId: String, newPhone: String, onDone: (Result<Unit>) -> Unit) -> Unit,
 ) {
   val context = LocalContext.current
@@ -112,17 +146,34 @@ fun DuesTab(
   var viewMode by remember { mutableStateOf("LIST") } // LIST, MATRIX
   var filterStatus by remember { mutableStateOf("ALL") } // ALL, PAID, UNPAID
   var searchQuery by remember { mutableStateOf("") }
-  var detailHouse by remember { mutableStateOf<Pair<String, String>?>(null) }
+  var detailHouseId by remember { mutableStateOf<String?>(null) }
   var editContactHouse by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+  var switchTenantHouse by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+  var editPastTenantTarget by remember { mutableStateOf<PastTenantEditTarget?>(null) }
+  var pendingDeleteHistory by remember { mutableStateOf<HouseTenantRecord?>(null) }
   var editSelfPhoneHouse by remember { mutableStateOf<Triple<String, String, String>?>(null) }
 
   val orderedResidents = remember(ledgerConfig) { ledgerConfig.orderedResidents() }
+  val historyByHouse =
+    remember(tenantHistory) {
+      tenantHistory.groupBy { it.houseId }
+    }
+
   val filteredResidents =
-    remember(orderedResidents, ledgerConfig, yearSummary, selectedMonth, filterStatus, searchQuery) {
+    remember(
+      orderedResidents,
+      ledgerConfig,
+      yearSummary,
+      historyByHouse,
+      selectedMonth,
+      filterStatus,
+      searchQuery,
+    ) {
       val q = searchQuery.trim().lowercase()
       orderedResidents.filter { (houseId, name) ->
         val phone = ledgerConfig.phoneFor(houseId)
         val paid = yearSummary.isHousePaid(houseId, selectedMonth)
+        val houseHistory = historyByHouse[houseId].orEmpty()
         val matchesStatus =
           when (filterStatus) {
             "PAID" -> paid
@@ -133,7 +184,8 @@ fun DuesTab(
           q.isEmpty() ||
             houseId.lowercase().contains(q) ||
             name.lowercase().contains(q) ||
-            phone.lowercase().contains(q)
+            phone.lowercase().contains(q) ||
+            houseHistory.any { it.matchesQuery(q) }
         matchesStatus && matchesSearch
       }
     }
@@ -188,7 +240,7 @@ fun DuesTab(
           isBendahara = isBendahara,
           isMutating = isMutating,
           onToggleCell = onToggleCellForMonth,
-          onHouseClick = { hId, hName -> detailHouse = hId to hName },
+          onHouseClick = { hId, _ -> detailHouseId = hId },
         )
       }
     } else {
@@ -229,7 +281,7 @@ fun DuesTab(
           value = searchQuery,
           onValueChange = { searchQuery = it },
           leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-          placeholder = { Text("Cari no rumah, nama warga, atau no HP...") },
+          placeholder = { Text("Cari no rumah, pengontrak aktif/lama, atau no HP...") },
           singleLine = true,
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier.fillMaxWidth(),
@@ -260,6 +312,7 @@ fun DuesTab(
         val isPaid = yearSummary.isHousePaid(houseId, selectedMonth)
         val paidMonthsTotal = yearSummary.paidMonthsForHouse(houseId).size
         val phone = ledgerConfig.phoneFor(houseId)
+        val houseHistory = historyByHouse[houseId].orEmpty()
         val isMyHouse = myWargaHouseId == houseId
         val canSelfEdit =
           !isBendahara && isMyHouse && ledgerConfig.canResidentEditHousePhone(houseId, currentUserId)
@@ -276,7 +329,7 @@ fun DuesTab(
                 shape = RoundedCornerShape(16.dp),
               )
               .clip(RoundedCornerShape(16.dp))
-              .clickable { detailHouse = houseId to name }
+              .clickable { detailHouseId = houseId }
               .testTag("dues_row_$houseId"),
         ) {
           Column(
@@ -327,6 +380,27 @@ fun DuesTab(
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (houseHistory.isNotEmpty()) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(top = 2.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Default.History,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.secondary,
+                      modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                      text = "${houseHistory.size} riwayat pengontrak sebelumnya",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.secondary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
                 val ownerEmail = ledgerConfig.ownerEmailFor(houseId)
                 if (isBendahara && ownerEmail.isNotBlank()) {
                   Text(
@@ -508,17 +582,23 @@ fun DuesTab(
     }
   }
 
-  // 12-Month House History & Contact Bottom Sheet
-  detailHouse?.let { (houseId, name) ->
+  // 12-Month House History, Contact & Riwayat Pengontrak Bottom Sheet
+  detailHouseId?.let { houseId ->
+    val name = ledgerConfig.residents[houseId] ?: BlokD1Directory.defaultResidentMap[houseId] ?: houseId
     val paidSet = yearSummary.paidMonthsForHouse(houseId)
     val phone = ledgerConfig.phoneFor(houseId)
+    val houseHistory = historyByHouse[houseId].orEmpty()
     val isPaidSelected = yearSummary.isHousePaid(houseId, selectedMonth)
     val canSelfEdit =
       !isBendahara && myWargaHouseId == houseId && ledgerConfig.canResidentEditHousePhone(houseId, currentUserId)
 
-    ModalBottomSheet(onDismissRequest = { detailHouse = null }) {
+    ModalBottomSheet(onDismissRequest = { detailHouseId = null }) {
       Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
         Row(
@@ -530,8 +610,8 @@ fun DuesTab(
             Text(text = "$houseId · $name", style = MaterialTheme.typography.headlineSmall)
             Text(
               text =
-                if (phone.isNotBlank()) "No. Telp/WA: $phone"
-                else "Nomor telepon belum diatur",
+                if (phone.isNotBlank()) "Pengontrak aktif · $phone"
+                else "Pengontrak aktif · Nomor HP belum diatur",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -543,24 +623,30 @@ fun DuesTab(
           }
           if (isBendahara) {
             IconButton(
-              onClick = {
-                editContactHouse = Triple(houseId, name, phone)
-                detailHouse = null
-              },
+              onClick = { editContactHouse = Triple(houseId, name, phone) },
               modifier = Modifier.testTag("edit_contact_icon_button"),
             ) {
               Icon(Icons.Default.Edit, contentDescription = "Edit nama dan nomor telepon")
             }
           } else if (canSelfEdit) {
             IconButton(
-              onClick = {
-                editSelfPhoneHouse = Triple(houseId, name, phone)
-                detailHouse = null
-              },
+              onClick = { editSelfPhoneHouse = Triple(houseId, name, phone) },
               modifier = Modifier.testTag("self_edit_contact_icon_button"),
             ) {
               Icon(Icons.Default.Edit, contentDescription = "Edit nomor telepon rumah saya")
             }
+          }
+        }
+
+        if (isBendahara) {
+          OutlinedButton(
+            onClick = { switchTenantHouse = Triple(houseId, name, phone) },
+            enabled = !isMutating,
+            modifier = Modifier.fillMaxWidth().testTag("switch_tenant_button"),
+          ) {
+            Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Ganti Pengontrak (Simpan Nama & No HP Lama)")
           }
         }
 
@@ -658,7 +744,6 @@ fun DuesTab(
               OutlinedButton(
                 onClick = {
                   onPayMultipleMonths(houseId, name, nextThree)
-                  detailHouse = null
                 },
                 enabled = !isMutating,
                 modifier = Modifier.weight(1f),
@@ -668,7 +753,6 @@ fun DuesTab(
               Button(
                 onClick = {
                   onPayMultipleMonths(houseId, name, unpaidMonths)
-                  detailHouse = null
                 },
                 enabled = !isMutating,
                 modifier = Modifier.weight(1f),
@@ -678,15 +762,135 @@ fun DuesTab(
             }
           }
         }
-        Spacer(Modifier.height(16.dp))
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+        // Riwayat Pengontrak Section
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Default.History,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(20.dp),
+            )
+            Text(
+              text = "Riwayat Pengontrak (${houseHistory.size})",
+              style = MaterialTheme.typography.titleMedium,
+            )
+          }
+          if (isBendahara) {
+            TextButton(
+              onClick = { editPastTenantTarget = PastTenantEditTarget(houseId = houseId) },
+              modifier = Modifier.testTag("add_past_tenant_button"),
+            ) {
+              Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("Catat Terdahulu")
+            }
+          }
+        }
+
+        // Current active tenant card
+        Surface(
+          color = Emerald100.copy(alpha = 0.55f),
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text = name,
+                style = MaterialTheme.typography.titleSmall,
+                color = Emerald900,
+              )
+              Text(
+                text = if (phone.isNotBlank()) "No. HP: $phone" else "Nomor HP belum diisi",
+                style = MaterialTheme.typography.bodySmall,
+                color = Emerald900.copy(alpha = 0.85f),
+              )
+            }
+            Surface(color = Emerald600, shape = RoundedCornerShape(50)) {
+              Text(
+                text = "Saat Ini",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+              )
+            }
+          }
+        }
+
+        if (houseHistory.isEmpty()) {
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text =
+                "Belum ada pengontrak sebelumnya tercatat untuk $houseId. " +
+                  "Setiap kali penghuni diganti atau nama/nomor HP diubah, data pengontrak lama otomatis tersimpan di sini tanpa terhapus.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(14.dp),
+            )
+          }
+        } else {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            houseHistory.forEach { record ->
+              TenantHistoryCard(
+                record = record,
+                isBendahara = isBendahara,
+                isMutating = isMutating,
+                onCall = {
+                  ContactLauncher.dialResident(context, record.phone).onFailure {
+                    Toast.makeText(context, "Tidak dapat membuka dialer.", Toast.LENGTH_SHORT).show()
+                  }
+                },
+                onWhatsApp = {
+                  ContactLauncher.openWhatsApp(
+                    context = context,
+                    phone = record.phone,
+                    houseId = houseId,
+                    residentName = record.residentName,
+                    monthName = monthNameFull,
+                    year = selectedYear,
+                    monthlyFee = ledgerConfig.monthlyFee,
+                    isBendaharaReminder = false,
+                  ).onFailure {
+                    Toast.makeText(context, "Gagal membuka WhatsApp.", Toast.LENGTH_SHORT).show()
+                  }
+                },
+                onEdit = {
+                  editPastTenantTarget = PastTenantEditTarget(houseId = houseId, existing = record)
+                },
+                onDelete = { pendingDeleteHistory = record },
+              )
+            }
+          }
+        }
+
+        Spacer(Modifier.height(20.dp))
       }
     }
   }
 
-  // Edit Resident Name & Phone Dialog (Bendahara only)
+  // Edit Resident Name & Phone Dialog (Bendahara only - preserves previous contact in history automatically)
   editContactHouse?.let { (houseId, currentName, currentPhone) ->
-    var newName by remember { mutableStateOf(currentName) }
-    var newPhone by remember { mutableStateOf(currentPhone) }
+    var newName by remember(houseId, currentName) { mutableStateOf(currentName) }
+    var newPhone by remember(houseId, currentPhone) { mutableStateOf(currentPhone) }
     var resetLock by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
     val hasOwnerLock = ledgerConfig.ownerUidFor(houseId).isNotBlank()
@@ -694,9 +898,14 @@ fun DuesTab(
 
     AlertDialog(
       onDismissRequest = { editContactHouse = null },
-      title = { Text("Edit Data Warga $houseId") },
+      title = { Text("Edit Pengontrak $houseId") },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text = "Jika nama atau nomor HP berubah, data sebelumnya otomatis masuk ke Riwayat Pengontrak.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
           if (boundEmail.isNotBlank()) {
             Text(
               text = "Akun Google terikat: $boundEmail",
@@ -710,7 +919,7 @@ fun DuesTab(
               newName = it
               err = null
             },
-            label = { Text("Nama Warga") },
+            label = { Text("Nama Pengontrak") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("edit_resident_name_input"),
           )
@@ -763,6 +972,268 @@ fun DuesTab(
       },
       dismissButton = {
         TextButton(onClick = { editContactHouse = null }) { Text("Batal") }
+      },
+    )
+  }
+
+  // Dedicated "Ganti Pengontrak" Dialog (archives current occupant cleanly without losing name/phone)
+  switchTenantHouse?.let { (houseId, oldName, oldPhone) ->
+    var newName by remember(houseId) { mutableStateOf("") }
+    var newPhone by remember(houseId) { mutableStateOf("") }
+    var oldPeriodLabel by remember(houseId) { mutableStateOf("") }
+    var oldNote by remember(houseId) { mutableStateOf("") }
+    val boundEmail = ledgerConfig.ownerEmailFor(houseId)
+    val hasOwnerLock = ledgerConfig.ownerUidFor(houseId).isNotBlank()
+    var resetLock by remember(houseId) { mutableStateOf(hasOwnerLock) }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+      onDismissRequest = { switchTenantHouse = null },
+      title = { Text("Ganti Pengontrak $houseId") },
+      text = {
+        Column(
+          modifier = Modifier.verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text = "Pengontrak sebelumnya akan diarsipkan:",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+              )
+              Text(
+                text =
+                  if (oldPhone.isNotBlank()) "$oldName · $oldPhone"
+                  else "$oldName (tanpa no HP)",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+              )
+            }
+          }
+
+          OutlinedTextField(
+            value = newName,
+            onValueChange = {
+              newName = it
+              err = null
+            },
+            label = { Text("Nama Pengontrak Baru *") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("switch_tenant_new_name_input"),
+          )
+          OutlinedTextField(
+            value = newPhone,
+            onValueChange = {
+              newPhone = PhoneFormat.sanitizeInput(it)
+              err = null
+            },
+            label = { Text("Nomor HP / WA Pengontrak Baru") },
+            placeholder = { Text("Contoh: 081234567890") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("switch_tenant_new_phone_input"),
+          )
+          OutlinedTextField(
+            value = oldPeriodLabel,
+            onValueChange = { oldPeriodLabel = it.take(60) },
+            label = { Text("Periode Pengontrak Lama (opsional)") },
+            placeholder = { Text("Contoh: Jan–Nov 2026") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("switch_tenant_old_period_input"),
+          )
+          OutlinedTextField(
+            value = oldNote,
+            onValueChange = { oldNote = it.take(200) },
+            label = { Text("Catatan (opsional)") },
+            placeholder = { Text("Contoh: Pindah rumah / kontrak selesai") },
+            maxLines = 2,
+            modifier = Modifier.fillMaxWidth().testTag("switch_tenant_old_note_input"),
+          )
+
+          if (hasOwnerLock) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier.clickable { resetLock = !resetLock },
+            ) {
+              Checkbox(checked = resetLock, onCheckedChange = { resetLock = it })
+              Text(
+                text = "Putuskan ikatan email warga lama ($boundEmail) agar pengontrak baru bisa mendaftar",
+                style = MaterialTheme.typography.bodySmall,
+              )
+            }
+          }
+
+          if (err != null) {
+            Text(err!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (newName.trim().length < 2) {
+              err = "Nama pengontrak baru minimal 2 karakter."
+              return@Button
+            }
+            if (!PhoneFormat.isValidOrBlank(newPhone)) {
+              err = "Nomor HP harus 8–15 digit angka."
+              return@Button
+            }
+            onSwitchHouseTenant(
+              houseId,
+              newName,
+              newPhone,
+              oldPeriodLabel,
+              oldNote,
+              resetLock,
+            ) { res ->
+              res.fold(
+                onSuccess = { switchTenantHouse = null },
+                onFailure = { err = it.localizedMessage ?: "Gagal mengganti pengontrak." },
+              )
+            }
+          },
+          enabled = !isMutating,
+          modifier = Modifier.testTag("confirm_switch_tenant_button"),
+        ) { Text("Ganti & Arsipkan") }
+      },
+      dismissButton = {
+        TextButton(onClick = { switchTenantHouse = null }) { Text("Batal") }
+      },
+    )
+  }
+
+  // Add or Edit Historical Tenant Record Dialog (Bendahara only)
+  editPastTenantTarget?.let { target ->
+    val existing = target.existing
+    var pastName by remember(target) { mutableStateOf(existing?.residentName.orEmpty()) }
+    var pastPhone by remember(target) { mutableStateOf(existing?.phone.orEmpty()) }
+    var pastPeriod by remember(target) { mutableStateOf(existing?.periodLabel.orEmpty()) }
+    var pastNote by remember(target) { mutableStateOf(existing?.note.orEmpty()) }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+      onDismissRequest = { editPastTenantTarget = null },
+      title = {
+        Text(
+          if (existing == null) "Catat Pengontrak Lama ${target.houseId}"
+          else "Edit Riwayat ${target.houseId}"
+        )
+      },
+      text = {
+        Column(
+          modifier = Modifier.verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Text(
+            text = "Data ini tersimpan di arsip pengontrak ${target.houseId} tanpa mengubah penghuni aktif saat ini.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          OutlinedTextField(
+            value = pastName,
+            onValueChange = {
+              pastName = it
+              err = null
+            },
+            label = { Text("Nama Pengontrak Sebelumnya *") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("past_tenant_name_input"),
+          )
+          OutlinedTextField(
+            value = pastPhone,
+            onValueChange = {
+              pastPhone = PhoneFormat.sanitizeInput(it)
+              err = null
+            },
+            label = { Text("Nomor HP / WA") },
+            placeholder = { Text("Contoh: 081234567890") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("past_tenant_phone_input"),
+          )
+          OutlinedTextField(
+            value = pastPeriod,
+            onValueChange = { pastPeriod = it.take(60) },
+            label = { Text("Masa Huni / Periode") },
+            placeholder = { Text("Contoh: Mar 2025 – Sep 2026") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("past_tenant_period_input"),
+          )
+          OutlinedTextField(
+            value = pastNote,
+            onValueChange = { pastNote = it.take(200) },
+            label = { Text("Catatan (opsional)") },
+            maxLines = 2,
+            modifier = Modifier.fillMaxWidth().testTag("past_tenant_note_input"),
+          )
+          if (err != null) {
+            Text(err!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (pastName.trim().length < 2) {
+              err = "Nama pengontrak minimal 2 karakter."
+              return@Button
+            }
+            if (!PhoneFormat.isValidOrBlank(pastPhone)) {
+              err = "Nomor HP harus 8–15 digit angka."
+              return@Button
+            }
+            onSavePastTenantRecord(
+              existing?.effectiveId,
+              target.houseId,
+              pastName,
+              pastPhone,
+              pastPeriod,
+              pastNote,
+            ) { res ->
+              res.fold(
+                onSuccess = { editPastTenantTarget = null },
+                onFailure = { err = it.localizedMessage ?: "Gagal menyimpan riwayat pengontrak." },
+              )
+            }
+          },
+          enabled = !isMutating,
+          modifier = Modifier.testTag("save_past_tenant_button"),
+        ) { Text("Simpan Riwayat") }
+      },
+      dismissButton = {
+        TextButton(onClick = { editPastTenantTarget = null }) { Text("Batal") }
+      },
+    )
+  }
+
+  // Confirm delete history entry
+  pendingDeleteHistory?.let { record ->
+    AlertDialog(
+      onDismissRequest = { pendingDeleteHistory = null },
+      title = { Text("Hapus Catatan Riwayat?") },
+      text = {
+        Text(
+          "Catatan pengontrak ${record.residentName} (${record.houseId}) akan dihapus dari daftar riwayat."
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onDeleteTenantHistoryRecord(record.effectiveId)
+            pendingDeleteHistory = null
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+          enabled = !isMutating,
+        ) { Text("Hapus") }
+      },
+      dismissButton = {
+        TextButton(onClick = { pendingDeleteHistory = null }) { Text("Batal") }
       },
     )
   }
@@ -822,4 +1293,172 @@ fun DuesTab(
       },
     )
   }
+}
+
+@Composable
+private fun TenantHistoryCard(
+  record: HouseTenantRecord,
+  isBendahara: Boolean,
+  isMutating: Boolean,
+  onCall: () -> Unit,
+  onWhatsApp: () -> Unit,
+  onEdit: () -> Unit,
+  onDelete: () -> Unit,
+) {
+  Surface(
+    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+    shape = RoundedCornerShape(14.dp),
+    modifier = Modifier.fillMaxWidth().testTag("tenant_history_card_${record.effectiveId}"),
+  ) {
+    Column(
+      modifier = Modifier.padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = record.residentName,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          val periodDisplay =
+            record.periodLabel.ifBlank {
+              if (record.movedOutMillis > 0L) "Tercatat hingga ${formatHistoryDate(record.movedOutMillis)}"
+              else "Pengontrak sebelumnya"
+            }
+          Text(
+            text = periodDisplay,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        if (isBendahara) {
+          Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            IconButton(
+              onClick = onEdit,
+              enabled = !isMutating,
+            ) {
+              Icon(
+                imageVector = Icons.Default.Edit,
+                contentDescription = "Edit riwayat ${record.residentName}",
+                modifier = Modifier.size(18.dp),
+              )
+            }
+            IconButton(
+              onClick = onDelete,
+              enabled = !isMutating,
+            ) {
+              Icon(
+                imageVector = Icons.Default.DeleteOutline,
+                contentDescription = "Hapus riwayat ${record.residentName}",
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+        }
+      }
+
+      if (record.phone.isNotBlank()) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Default.Phone,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(14.dp),
+            )
+            Text(
+              text = record.phone,
+              style = BankingNumberStyle.copy(fontSize = 13.sp),
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+          }
+
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            IconButton(
+              onClick = onCall,
+              modifier = Modifier.size(48.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Default.Call,
+                contentDescription = "Telepon ${record.residentName}",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+            Surface(
+              color = Emerald100,
+              shape = RoundedCornerShape(50),
+              modifier =
+                Modifier
+                  .height(36.dp)
+                  .clip(RoundedCornerShape(50))
+                  .clickable(onClick = onWhatsApp),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.Chat,
+                  contentDescription = "WhatsApp ${record.residentName}",
+                  tint = Emerald900,
+                  modifier = Modifier.size(14.dp),
+                )
+                Text(
+                  text = "WA",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = Emerald900,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
+            }
+          }
+        }
+      } else {
+        Text(
+          text = "Nomor HP tidak tercatat",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+
+      if (record.previousEmail.isNotBlank()) {
+        Text(
+          text = "Email terdahulu: ${record.previousEmail}",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
+
+      if (record.note.isNotBlank()) {
+        Text(
+          text = record.note,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+  }
+}
+
+private fun formatHistoryDate(epochMillis: Long): String {
+  val cal = Calendar.getInstance().apply { timeInMillis = epochMillis }
+  val day = cal.get(Calendar.DAY_OF_MONTH)
+  val month = BlokD1Directory.monthNamesShort[cal.get(Calendar.MONTH)]
+  val year = cal.get(Calendar.YEAR)
+  return "$day $month $year"
 }

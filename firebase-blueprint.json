@@ -169,6 +169,41 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "HouseTenantRecord": {
+      "title": "HouseTenantRecord",
+      "description": "Archived or historical tenant/occupant record for a Blok D1 house (D1-01..D1-21) so previous renter names and phone numbers are never lost.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Tenant record document ID." },
+        "houseId": { "type": "string", "description": "Blok D1 house ID (D1-01..D1-21)." },
+        "residentName": { "type": "string", "description": "Tenant display name." },
+        "phone": { "type": "string", "description": "Tenant phone/WhatsApp number." },
+        "previousEmail": { "type": "string", "description": "Optional bound Google email of that tenant." },
+        "periodLabel": { "type": "string", "description": "Occupancy period label (e.g. Jan–Sep 2026)." },
+        "status": { "type": "string", "enum": ["active", "ended"], "description": "Occupancy status." },
+        "movedInMillis": { "type": "integer", "description": "Optional move-in epoch millis." },
+        "movedOutMillis": { "type": "integer", "description": "Move-out/archived epoch millis." },
+        "note": { "type": "string", "description": "Optional note about the tenant or transition." },
+        "updatedBy": { "type": "string", "description": "UID of the treasurer who recorded this entry." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": [
+        "id",
+        "houseId",
+        "residentName",
+        "phone",
+        "previousEmail",
+        "periodLabel",
+        "status",
+        "movedInMillis",
+        "movedOutMillis",
+        "note",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -191,6 +226,10 @@
     "/ledgers/{ledgerId}/announcements/{announcementId}": {
       "schema": { "$ref": "#/entities/BlockAnnouncement" },
       "description": "Blok D1 neighborhood announcements board."
+    },
+    "/ledgers/{ledgerId}/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/HouseTenantRecord" },
+      "description": "Historical tenant/renter directory per Blok D1 house preserving names and phone numbers across occupant changes."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserSessionProfile" },

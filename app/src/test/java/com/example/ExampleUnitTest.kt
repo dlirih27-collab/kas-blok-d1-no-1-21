@@ -3,6 +3,7 @@ package com.example
 import com.example.data.AccessRequest
 import com.example.data.AppUpdateInfo
 import com.example.data.BlokD1Directory
+import com.example.data.HouseTenantRecord
 import com.example.data.LedgerConfig
 import com.example.data.PaymentInfo
 import com.example.data.PhoneFormat
@@ -353,5 +354,29 @@ class ExampleUnitTest {
     val cal = Calendar.getInstance().apply { timeInMillis = y2026.duesPaidDates["D1-01_11"]!! }
     assertEquals(Calendar.NOVEMBER, cal.get(Calendar.MONTH))
     assertEquals(16, cal.get(Calendar.DAY_OF_MONTH))
+  }
+
+  @Test
+  fun houseTenantRecord_resolvesEffectiveIdAndMatchesSearchQuery() {
+    val record =
+      HouseTenantRecord(
+        docId = "ten_fallback",
+        id = "",
+        houseId = "D1-07",
+        residentName = "Budi Santoso",
+        phone = "081298765432",
+        previousEmail = "budi@example.com",
+        periodLabel = "Jan–Sep 2026",
+        note = "Pindah luar kota",
+      )
+    assertEquals("ten_fallback", record.effectiveId)
+    assertTrue(record.matchesQuery("budi"))
+    assertTrue(record.matchesQuery("08129876"))
+    assertTrue(record.matchesQuery("sep 2026"))
+    assertTrue(record.matchesQuery("luar kota"))
+    assertFalse(record.matchesQuery("jakarta"))
+
+    val explicitIdRecord = record.copy(id = "ten_explicit")
+    assertEquals("ten_explicit", explicitIdRecord.effectiveId)
   }
 }

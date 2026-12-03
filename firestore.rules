@@ -194,6 +194,32 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidHouseTenantRecord(data, tenantId) {
+      return data.keys().hasAll([
+               'id', 'houseId', 'residentName', 'phone', 'previousEmail',
+               'periodLabel', 'status', 'movedInMillis', 'movedOutMillis',
+               'note', 'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'houseId', 'residentName', 'phone', 'previousEmail',
+               'periodLabel', 'status', 'movedInMillis', 'movedOutMillis',
+               'note', 'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.id is string && data.id == tenantId &&
+             data.houseId is string && data.houseId.matches('^D1-(0[1-9]|1[0-9]|2[01])$') &&
+             data.residentName is string && data.residentName.size() >= 2 && data.residentName.size() <= 40 &&
+             data.phone is string && data.phone.size() <= 20 &&
+             data.previousEmail is string && data.previousEmail.size() <= 160 &&
+             data.periodLabel is string && data.periodLabel.size() <= 60 &&
+             data.status is string && data.status in ['active', 'ended'] &&
+             data.movedInMillis is int && data.movedInMillis >= 0 &&
+             data.movedOutMillis is int && data.movedOutMillis >= 0 &&
+             data.note is string && data.note.size() <= 200 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidUserSessionProfile(data, userId) {
       return data.keys().hasAll(['userId', 'selectedRole', 'selectedHouseId', 'createdAt', 'updatedAt']) &&
              data.keys().hasOnly(['userId', 'selectedRole', 'selectedHouseId', 'createdAt', 'updatedAt']) &&
@@ -364,6 +390,23 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt;
 
         allow delete: if isValidId(ledgerId) && isValidId(announcementId) && isTreasurer(ledgerId);
+      }
+
+      match /tenants/{tenantId} {
+        allow get, list: if isValidId(ledgerId) && isLedgerMember(ledgerId);
+
+        allow create: if isValidId(ledgerId) && isValidId(tenantId) &&
+                         isTreasurer(ledgerId) &&
+                         isValidHouseTenantRecord(incoming(), tenantId) &&
+                         incoming().updatedBy == request.auth.uid;
+
+        allow update: if isValidId(ledgerId) && isValidId(tenantId) &&
+                         isTreasurer(ledgerId) &&
+                         isValidHouseTenantRecord(incoming(), tenantId) &&
+                         incoming().updatedBy == request.auth.uid &&
+                         incoming().createdAt == existing().createdAt;
+
+        allow delete: if isValidId(ledgerId) && isValidId(tenantId) && isTreasurer(ledgerId);
       }
     }
 

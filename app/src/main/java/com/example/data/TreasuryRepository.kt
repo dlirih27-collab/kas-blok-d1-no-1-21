@@ -52,6 +52,10 @@ class TreasuryRepository(
 
   private fun announcementRef(id: String) = announcementsCollection().document(id)
 
+  private fun tenantsCollection() = ledgerRef.collection("tenants")
+
+  private fun tenantRef(id: String) = tenantsCollection().document(id)
+
   private fun userRef(uid: String) = db.collection("users").document(uid)
 
   private fun accessRequestsCollection() = db.collection("accessRequests")
@@ -238,6 +242,7 @@ class TreasuryRepository(
           val currentOwnerEmails = parseStringMap(ledgerSnap.get("houseOwnerEmails")).toMutableMap()
           val currentResidents = parseStringMap(ledgerSnap.get("residents")).toMutableMap()
           if (currentResidents.isEmpty()) currentResidents.putAll(BlokD1Directory.defaultResidentMap)
+          val currentPhones = parseStringMap(ledgerSnap.get("residentPhones"))
 
           val treasurerUid = ledgerSnap.getString("treasurerUid").orEmpty()
           val backupUids =
@@ -253,6 +258,10 @@ class TreasuryRepository(
             currentOwners.remove(previousHouseOfRequester)
             currentOwnerEmails.remove(previousHouseOfRequester)
           }
+
+          val previousOccupantName = currentResidents[targetHouseId].orEmpty().trim()
+          val previousOccupantPhone = currentPhones[targetHouseId].orEmpty().trim()
+          val previousOccupantEmail = currentOwnerEmails[targetHouseId].orEmpty().trim()
 
           val displacedOwnerUid = currentOwners[targetHouseId].orEmpty()
           currentOwners[targetHouseId] = reqUid
@@ -280,6 +289,29 @@ class TreasuryRepository(
             )
           val reqName = request.requesterName.trim()
           if (useRequesterName && reqName.length in 2..40) {
+            if (previousOccupantName.length >= 2 &&
+              !previousOccupantName.equals(reqName, ignoreCase = true)
+            ) {
+              val archivedId = newTenantRecordId()
+              val nowMillis = System.currentTimeMillis()
+              tx.set(
+                tenantRef(archivedId),
+                buildTenantPayload(
+                  id = archivedId,
+                  houseId = targetHouseId,
+                  residentName = previousOccupantName,
+                  phone = previousOccupantPhone,
+                  previousEmail = previousOccupantEmail,
+                  periodLabel = "Hingga ${formatShortDate(nowMillis)}",
+                  status = "ended",
+                  movedInMillis = 0L,
+                  movedOutMillis = nowMillis,
+                  note = "Tersimpan otomatis saat persetujuan warga baru ($reqName).",
+                  updatedBy = reviewerUid,
+                  existingCreatedAt = null,
+                ),
+              )
+            }
             currentResidents[targetHouseId] = reqName
             ledgerUpdates["residents"] = currentResidents
           }
@@ -446,6 +478,35 @@ class TreasuryRepository(
             }
             .sortedWith(
               compareByDescending<BlockAnnouncement> { it.pinned }
+                .thenByDescending { it.updatedAt?.seconds ?: 0L }
+            )
+        }
+        .catch { error ->
+          val root = unwrapFirestoreError(error) ?: throw error
+          if (auth.currentUser?.uid == uid) {
+            handleFirestoreError(root, OperationType.LIST, col.path)
+          }
+          throw error
+        }
+    )
+  }
+
+  fun observeTenantHistory(): Flow<List<HouseTenantRecord>> = flow {
+    val uid = requireUserId()
+    val col = tenantsCollection()
+    emitAll(
+      col
+        .snapshots()
+        .map { query ->
+          query.documents
+            .mapNotNull { doc ->
+              doc.toObject(
+                HouseTenantRecord::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+              )
+            }
+            .sortedWith(
+              compareByDescending<HouseTenantRecord> { it.movedOutMillis }
                 .thenByDescending { it.updatedAt?.seconds ?: 0L }
             )
         }
@@ -1207,14 +1268,49 @@ class TreasuryRepository(
       val snap = ledgerRef.get().await()
       val currentResidents = parseStringMap(snap.get("residents")).toMutableMap()
       if (currentResidents.isEmpty()) currentResidents.putAll(BlokD1Directory.defaultResidentMap)
+      val oldName = currentResidents[houseId].orEmpty().trim()
       currentResidents[houseId] = trimmedName
 
       val currentPhones = parseStringMap(snap.get("residentPhones")).toMutableMap()
+      val oldPhone = currentPhones[houseId].orEmpty().trim()
       if (cleanPhone.isBlank()) currentPhones.remove(houseId) else currentPhones[houseId] = cleanPhone
 
       val currentOwners = parseStringMap(snap.get("houseOwnerUids")).toMutableMap()
       val currentOwnerEmails = parseStringMap(snap.get("houseOwnerEmails")).toMutableMap()
+      val oldEmail = currentOwnerEmails[houseId].orEmpty().trim()
       val removedUid = currentOwners[houseId].orEmpty()
+
+      // Preserve prior tenant name/phone automatically whenever occupant name or phone changes
+      val nameChanged = oldName.length >= 2 && !oldName.equals(trimmedName, ignoreCase = true)
+      val phoneReplaced = oldPhone.isNotBlank() && oldPhone != cleanPhone
+      if ((nameChanged || phoneReplaced) && oldName.length >= 2) {
+        val archiveId = newTenantRecordId()
+        val nowMillis = System.currentTimeMillis()
+        val autoNote =
+          if (nameChanged) {
+            "Tersimpan otomatis saat pengubahan nama warga (menjadi $trimmedName)."
+          } else {
+            "Nomor HP lama ($oldPhone) tersimpan otomatis saat pembaruan kontak."
+          }
+        tenantRef(archiveId)
+          .set(
+            buildTenantPayload(
+              id = archiveId,
+              houseId = houseId,
+              residentName = oldName,
+              phone = oldPhone,
+              previousEmail = oldEmail,
+              periodLabel = "Hingga ${formatShortDate(nowMillis)}",
+              status = "ended",
+              movedInMillis = 0L,
+              movedOutMillis = nowMillis,
+              note = autoNote,
+              updatedBy = reviewerUid,
+              existingCreatedAt = null,
+            )
+          )
+          .await()
+      }
 
       val updatePayload =
         mutableMapOf<String, Any>(
@@ -1267,6 +1363,194 @@ class TreasuryRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.UPDATE, ledgerRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun switchHouseTenant(
+    houseId: String,
+    newName: String,
+    newPhone: String,
+    oldPeriodLabel: String,
+    oldNote: String,
+    resetOwnerLock: Boolean = true,
+  ): Result<Unit> {
+    return try {
+      val reviewerUid = requireUserId()
+      require(houseId in BlokD1Directory.houseIds) { "Nomor rumah tidak valid." }
+      val trimmedNewName = newName.trim().take(40)
+      require(trimmedNewName.length in 2..40) { "Nama pengontrak baru harus 2–40 karakter." }
+      val cleanNewPhone = PhoneFormat.sanitizeInput(newPhone)
+      require(PhoneFormat.isValidOrBlank(cleanNewPhone)) {
+        "Nomor telepon pengontrak baru harus 8–15 digit angka atau kosongkan."
+      }
+
+      val snap = ledgerRef.get().await()
+      if (!snap.exists()) throw IllegalStateException("Dokumen kas belum tersedia.")
+
+      val currentResidents = parseStringMap(snap.get("residents")).toMutableMap()
+      if (currentResidents.isEmpty()) currentResidents.putAll(BlokD1Directory.defaultResidentMap)
+      val oldName = currentResidents[houseId].orEmpty().trim()
+      currentResidents[houseId] = trimmedNewName
+
+      val currentPhones = parseStringMap(snap.get("residentPhones")).toMutableMap()
+      val oldPhone = currentPhones[houseId].orEmpty().trim()
+      if (cleanNewPhone.isBlank()) currentPhones.remove(houseId) else currentPhones[houseId] = cleanNewPhone
+
+      val currentOwners = parseStringMap(snap.get("houseOwnerUids")).toMutableMap()
+      val currentOwnerEmails = parseStringMap(snap.get("houseOwnerEmails")).toMutableMap()
+      val oldEmail = currentOwnerEmails[houseId].orEmpty().trim()
+      val removedUid = currentOwners[houseId].orEmpty()
+
+      val nowMillis = System.currentTimeMillis()
+      val archiveName = if (oldName.length >= 2) oldName else "Penghuni $houseId"
+      val resolvedPeriod = oldPeriodLabel.trim().ifBlank { "Hingga ${formatShortDate(nowMillis)}" }.take(60)
+      val resolvedNote = oldNote.trim().ifBlank { "Diganti pengontrak baru ($trimmedNewName)." }.take(200)
+      val archiveId = newTenantRecordId()
+
+      val updatePayload =
+        mutableMapOf<String, Any>(
+          "residents" to currentResidents,
+          "residentPhones" to currentPhones,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      if (resetOwnerLock) {
+        currentOwners.remove(houseId)
+        currentOwnerEmails.remove(houseId)
+        updatePayload["houseOwnerUids"] = currentOwners
+        updatePayload["houseOwnerEmails"] = currentOwnerEmails
+
+        val treasurerUid = snap.getString("treasurerUid").orEmpty()
+        val backupUids =
+          (snap.get("backupTreasurerUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+        val currentMembers =
+          (snap.get("memberUids") as? List<*>)?.filterIsInstance<String>()?.toMutableSet()
+            ?: mutableSetOf()
+        if (removedUid.isNotBlank() &&
+          removedUid != treasurerUid &&
+          removedUid !in backupUids &&
+          removedUid !in currentOwners.values
+        ) {
+          currentMembers.remove(removedUid)
+          updatePayload["memberUids"] = currentMembers.toList()
+        }
+      }
+
+      val batch = db.batch()
+      batch.set(
+        tenantRef(archiveId),
+        buildTenantPayload(
+          id = archiveId,
+          houseId = houseId,
+          residentName = archiveName,
+          phone = oldPhone,
+          previousEmail = oldEmail,
+          periodLabel = resolvedPeriod,
+          status = "ended",
+          movedInMillis = 0L,
+          movedOutMillis = nowMillis,
+          note = resolvedNote,
+          updatedBy = reviewerUid,
+          existingCreatedAt = null,
+        ),
+      )
+      batch.update(ledgerRef, updatePayload)
+      batch.commit().await()
+
+      if (resetOwnerLock && removedUid.isNotBlank()) {
+        val reqSnap = accessRequestRef(removedUid).get().await()
+        if (reqSnap.exists()) {
+          accessRequestRef(removedUid)
+            .update(
+              mapOf(
+                "status" to "rejected",
+                "approvedHouseId" to "",
+                "reviewNote" to "Rumah $houseId dialihkan ke pengontrak baru oleh Bendahara.",
+                "reviewedBy" to reviewerUid,
+                "updatedAt" to FieldValue.serverTimestamp(),
+              )
+            )
+            .await()
+        }
+      }
+
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, tenantsCollection().path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun saveTenantHistoryRecord(
+    id: String?,
+    houseId: String,
+    residentName: String,
+    phone: String,
+    periodLabel: String,
+    note: String,
+    previousEmail: String = "",
+    movedOutMillis: Long = System.currentTimeMillis(),
+  ): Result<Unit> {
+    val targetId = id?.takeIf { it.isNotBlank() } ?: newTenantRecordId()
+    val ref = tenantRef(targetId)
+    return try {
+      val uid = requireUserId()
+      require(houseId in BlokD1Directory.houseIds) { "Nomor rumah tidak valid." }
+      val cleanName = residentName.trim().take(40)
+      require(cleanName.length in 2..40) { "Nama pengontrak harus 2–40 karakter." }
+      val cleanPhone = PhoneFormat.sanitizeInput(phone)
+      require(PhoneFormat.isValidOrBlank(cleanPhone)) {
+        "Nomor telepon harus 8–15 digit angka atau kosongkan."
+      }
+
+      val snap = ref.get().await()
+      val createdAt = snap.getTimestamp("createdAt")
+      val existingMovedOut = snap.getLong("movedOutMillis")
+      val existingMovedIn = snap.getLong("movedInMillis") ?: 0L
+      val finalMovedOut =
+        if (snap.exists() && existingMovedOut != null && existingMovedOut > 0L) existingMovedOut
+        else movedOutMillis.coerceAtLeast(0L)
+
+      ref
+        .set(
+          buildTenantPayload(
+            id = targetId,
+            houseId = houseId,
+            residentName = cleanName,
+            phone = cleanPhone,
+            previousEmail = previousEmail.trim().take(160),
+            periodLabel = periodLabel.trim().take(60),
+            status = "ended",
+            movedInMillis = existingMovedIn.coerceAtLeast(0L),
+            movedOutMillis = finalMovedOut,
+            note = note.trim().take(200),
+            updatedBy = uid,
+            existingCreatedAt = createdAt,
+          )
+        )
+        .await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, ref.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun deleteTenantHistoryRecord(recordId: String): Result<Unit> {
+    val ref = tenantRef(recordId)
+    return try {
+      requireUserId()
+      require(recordId.isNotBlank()) { "ID riwayat tidak valid." }
+      ref.delete().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, ref.path)
       Result.failure(e)
     }
   }
@@ -1407,6 +1691,40 @@ class TreasuryRepository(
       }
 
       val writeOps = mutableListOf<com.google.firebase.firestore.WriteBatch.() -> Unit>()
+
+      // Preserve prior occupant name/phone in tenant history before overwriting residents/residentPhones
+      val prevResidents = parseStringMap(ledgerSnap.get("residents"))
+      val prevPhones = parseStringMap(ledgerSnap.get("residentPhones"))
+      val prevEmails = parseStringMap(ledgerSnap.get("houseOwnerEmails"))
+      val nowMillis = System.currentTimeMillis()
+      for (houseId in BlokD1Directory.houseIds) {
+        val oldName = prevResidents[houseId].orEmpty().trim()
+        val newName = bundle.residents[houseId].orEmpty().trim()
+        val oldPhone = prevPhones[houseId].orEmpty().trim()
+        val newPhone = bundle.residentPhones[houseId].orEmpty().trim()
+        val nameChanged = oldName.length >= 2 && newName.isNotBlank() && !oldName.equals(newName, ignoreCase = true)
+        val phoneReplaced = oldName.length >= 2 && oldPhone.isNotBlank() && oldPhone != newPhone
+        if (nameChanged || phoneReplaced) {
+          val archiveId = newTenantRecordId()
+          val archiveRef = tenantRef(archiveId)
+          val payload =
+            buildTenantPayload(
+              id = archiveId,
+              houseId = houseId,
+              residentName = oldName,
+              phone = oldPhone,
+              previousEmail = prevEmails[houseId].orEmpty().trim(),
+              periodLabel = "Hingga ${formatShortDate(nowMillis)}",
+              status = "ended",
+              movedInMillis = 0L,
+              movedOutMillis = nowMillis,
+              note = "Tersimpan otomatis saat impor data Spreadsheet (${bundle.sourceLabel}).",
+              updatedBy = uid,
+              existingCreatedAt = null,
+            )
+          writeOps.add { set(archiveRef, payload) }
+        }
+      }
 
       // Preserve owner locks, memberUids, PIN, backup treasurers, paymentInfo, and appUpdate
       writeOps.add {
@@ -1610,4 +1928,44 @@ class TreasuryRepository(
       updatedAt = snapshot.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
     )
   }
+
+  private fun newTenantRecordId(): String = "ten_${UUID.randomUUID().toString().take(12)}"
+
+  private fun formatShortDate(epochMillis: Long): String {
+    val cal = java.util.Calendar.getInstance().apply { timeInMillis = epochMillis }
+    val day = cal.get(java.util.Calendar.DAY_OF_MONTH)
+    val month = BlokD1Directory.monthNamesShort[cal.get(java.util.Calendar.MONTH)]
+    val year = cal.get(java.util.Calendar.YEAR)
+    return "$day $month $year"
+  }
+
+  private fun buildTenantPayload(
+    id: String,
+    houseId: String,
+    residentName: String,
+    phone: String,
+    previousEmail: String,
+    periodLabel: String,
+    status: String,
+    movedInMillis: Long,
+    movedOutMillis: Long,
+    note: String,
+    updatedBy: String,
+    existingCreatedAt: com.google.firebase.Timestamp?,
+  ): Map<String, Any> =
+    mapOf(
+      "id" to id,
+      "houseId" to houseId,
+      "residentName" to residentName.trim().take(40),
+      "phone" to phone.trim().take(20),
+      "previousEmail" to previousEmail.trim().take(160),
+      "periodLabel" to periodLabel.trim().take(60),
+      "status" to status,
+      "movedInMillis" to movedInMillis.coerceAtLeast(0L),
+      "movedOutMillis" to movedOutMillis.coerceAtLeast(0L),
+      "note" to note.trim().take(200),
+      "updatedBy" to updatedBy,
+      "createdAt" to (existingCreatedAt ?: FieldValue.serverTimestamp()),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    )
 }
