@@ -33,12 +33,14 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SupervisorAccount
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -83,8 +85,10 @@ import com.example.data.SessionRole
 import com.example.data.YearlyLedgerSummary
 import com.example.ui.components.AccessRequestsManagementDialog
 import com.example.ui.components.AppVersionCard
+import com.example.ui.components.DeleteAccountConfirmDialog
 import com.example.ui.components.EditAppUpdateDialog
 import com.example.ui.components.EditPaymentInfoDialog
+import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.theme.BankingNumberStyle
 import com.example.ui.theme.Coral600
 import com.example.ui.theme.Emerald600
@@ -129,6 +133,12 @@ fun ReportsAccountTab(
   onRejectAccessRequest: (request: AccessRequest, reason: String, onDone: (Result<Unit>) -> Unit) -> Unit,
   onOpenSpreadsheetMigration: () -> Unit,
   onSignOutGoogle: () -> Unit,
+  effectiveAppUpdate: AppUpdateInfo = ledgerConfig.parsedAppUpdate(),
+  remoteCiBuildNumber: Int = 0,
+  isCheckingUpdate: Boolean = false,
+  updateCheckStatus: String? = null,
+  onCheckUpdateClick: () -> Unit = {},
+  onDeleteAccount: (onDone: (Result<Unit>) -> Unit) -> Unit = { it(Result.success(Unit)) },
 ) {
   val context = LocalContext.current
   val isBendahara = sessionRole is SessionRole.Bendahara
@@ -146,6 +156,8 @@ fun ReportsAccountTab(
   var showTreasurerMgmtDialog by remember { mutableStateOf(false) }
   var showAppUpdateDialog by remember { mutableStateOf(false) }
   var showAccessApprovalDialog by remember { mutableStateOf(false) }
+  var showPrivacyDialog by remember { mutableStateOf(false) }
+  var showDeleteAccountDialog by remember { mutableStateOf(false) }
 
   var reminderSettings by remember { mutableStateOf(DuesReminderScheduler.loadSettings(context)) }
 
@@ -543,6 +555,16 @@ fun ReportsAccountTab(
           }
 
           OutlinedButton(
+            onClick = { showPrivacyDialog = true },
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("privacy_policy_button"),
+          ) {
+            Icon(Icons.Default.PrivacyTip, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Kebijakan Privasi & Keamanan Data")
+          }
+
+          OutlinedButton(
             onClick = onSignOutGoogle,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sign_out_google_button"),
@@ -551,14 +573,33 @@ fun ReportsAccountTab(
             Spacer(Modifier.width(8.dp))
             Text("Keluar Akun Google")
           }
+
+          OutlinedButton(
+            onClick = { showDeleteAccountDialog = true },
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("delete_account_button"),
+          ) {
+            Icon(
+              Icons.Default.DeleteForever,
+              contentDescription = null,
+              tint = Coral600,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("Hapus Akun & Data Pribadi", color = Coral600)
+          }
         }
       }
     }
 
     item {
       AppVersionCard(
-        appUpdate = ledgerConfig.parsedAppUpdate(),
+        appUpdate = effectiveAppUpdate,
+        remoteCiBuildNumber = remoteCiBuildNumber,
         isBendahara = isBendahara,
+        isCheckingUpdate = isCheckingUpdate,
+        updateCheckStatus = updateCheckStatus,
+        onCheckUpdateClick = onCheckUpdateClick,
         onEditUpdateInfoClick = { showAppUpdateDialog = true },
       )
     }
@@ -897,7 +938,7 @@ fun ReportsAccountTab(
 
   if (showAppUpdateDialog && isBendahara) {
     EditAppUpdateDialog(
-      initialInfo = ledgerConfig.parsedAppUpdate(),
+      initialInfo = effectiveAppUpdate,
       isMutating = isMutating,
       onSave = onSaveAppUpdateInfo,
       onDismiss = { showAppUpdateDialog = false },
@@ -912,6 +953,24 @@ fun ReportsAccountTab(
       onApprove = onApproveAccessRequest,
       onReject = onRejectAccessRequest,
       onDismiss = { showAccessApprovalDialog = false },
+    )
+  }
+
+  if (showPrivacyDialog) {
+    PrivacyPolicyDialog(onDismiss = { showPrivacyDialog = false })
+  }
+
+  if (showDeleteAccountDialog) {
+    DeleteAccountConfirmDialog(
+      userEmail = userEmail,
+      isMutating = isMutating,
+      onConfirmDelete = { onDone ->
+        onDeleteAccount { res ->
+          if (res.isSuccess) showDeleteAccountDialog = false
+          onDone(res)
+        }
+      },
+      onDismiss = { showDeleteAccountDialog = false },
     )
   }
 }

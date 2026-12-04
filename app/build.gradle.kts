@@ -16,8 +16,13 @@ android {
     applicationId = "com.aistudio.kasblokd1.wqvnkm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 7
-    versionName = "1.6"
+    versionCode = 8
+    versionName = "1.7"
+
+    val ciGithubRepo = (System.getenv("GITHUB_REPOSITORY") ?: "").replace("\"", "").trim()
+    val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+    buildConfigField("String", "GITHUB_REPO", "\"$ciGithubRepo\"")
+    buildConfigField("int", "CI_BUILD_NUMBER", "$ciRunNumber")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

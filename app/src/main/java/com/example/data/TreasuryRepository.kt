@@ -1187,11 +1187,19 @@ class TreasuryRepository(
       require(cleanVersionName.isNotBlank()) { "Nama versi terbaru wajib diisi." }
       require(info.isValidHttpsUrl()) { "Tautan unduhan wajib diawali https:// atau kosongkan." }
 
+      val cleanRepo = GithubReleaseChecker.normalizeRepo(info.githubRepo).take(100)
+      if (info.githubRepo.isNotBlank()) {
+        require(cleanRepo.isNotBlank()) {
+          "Format repo GitHub harus pemilik/nama-repo (mis. warga/kas-blok-d1)."
+        }
+      }
+
       val cleanInfo =
         info.copy(
           latestVersionName = cleanVersionName,
           downloadUrl = info.downloadUrl.trim().take(300),
           releaseNotes = info.releaseNotes.trim().take(300),
+          githubRepo = cleanRepo,
           updatedAtMillis = System.currentTimeMillis(),
         )
       ledgerRef
@@ -1207,6 +1215,45 @@ class TreasuryRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.UPDATE, ledgerRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun deleteCurrentUserAccountData(): Result<Unit> {
+    return try {
+      val uid = requireUserId()
+      try {
+        userRef(uid).delete().await()
+      } catch (_: Exception) {
+        // Ignore if user session doc does not exist yet
+      }
+      try {
+        accessRequestRef(uid).delete().await()
+      } catch (_: Exception) {
+        // Ignore if access request doc does not exist
+      }
+      val user = auth.currentUser
+      if (user != null) {
+        try {
+          user.delete().await()
+        } catch (authErr: Exception) {
+          val msg = authErr.localizedMessage.orEmpty()
+          if (msg.contains("recent", ignoreCase = true) ||
+            msg.contains("REQUIRES_RECENT_LOGIN", ignoreCase = true)
+          ) {
+            return Result.failure(
+              IllegalStateException(
+                "Demi keamanan, silakan keluar akun Google lalu masuk kembali sebentar sebelum menghapus akun permanen."
+              )
+            )
+          }
+          auth.signOut()
+        }
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
       Result.failure(e)
     }
   }

@@ -57,6 +57,7 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
+import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.theme.Emerald100
 import com.example.ui.theme.Emerald800
 import com.example.ui.theme.Emerald900
@@ -72,6 +73,7 @@ fun AuthScreen(
   var isLoading by remember { mutableStateOf(false) }
   var isCheckingAutoSignIn by remember { mutableStateOf(true) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
+  var showPrivacyDialog by remember { mutableStateOf(false) }
 
   LaunchedEffect(Unit) {
     attemptAutoSignIn(
@@ -231,8 +233,23 @@ fun AuthScreen(
             )
           }
         }
+
+        androidx.compose.material3.TextButton(
+          onClick = { showPrivacyDialog = true },
+          modifier = Modifier.testTag("auth_privacy_policy_button"),
+        ) {
+          Text(
+            text = "Kebijakan Privasi Aplikasi",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
       }
     }
+  }
+
+  if (showPrivacyDialog) {
+    PrivacyPolicyDialog(onDismiss = { showPrivacyDialog = false })
   }
 }
 

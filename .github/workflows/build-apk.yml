@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build & Publish APK
+    name: Build APK & Rilis Otomatis (Gratis)
     runs-on: ubuntu-latest
 
     steps:
@@ -30,25 +30,23 @@ jobs:
           mkdir -p "$ANDROID_HOME/licenses"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
 
-      - name: Verify Firebase config & prepare signing keystore
+      - name: Prepare Firebase config & consistent keystore
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          mkdir -p release-assets
-
           if [ ! -f app/google-services.json ]; then
             if [ -n "$GOOGLE_SERVICES_JSON" ]; then
               printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             else
-              echo "::error::Konfigurasi Firebase belum ditemukan. Unduh google-services.json dari Firebase Console (gen-lang-client-0155367179) lalu simpan ke GitHub Secret GOOGLE_SERVICES_JSON."
+              echo "::error::Konfigurasi Firebase belum ditemukan. Unduh google-services.json dari Firebase Console lalu simpan ke GitHub Secret GOOGLE_SERVICES_JSON."
               exit 1
             fi
           fi
 
           if [ -f debug.keystore.base64 ]; then
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
-            KEYSTORE_SOURCE="File repositori"
+            KEYSTORE_SOURCE="File repositori (konsisten)"
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
             KEYSTORE_SOURCE="GitHub Secret DEBUG_KEYSTORE_BASE64"
@@ -62,23 +60,27 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
-            KEYSTORE_SOURCE="Dibuat otomatis oleh GitHub Actions"
+            KEYSTORE_SOURCE="Dibuat sementara oleh GitHub Actions"
           fi
 
-          base64 -w 0 debug.keystore > release-assets/debug.keystore.base64.txt
+          APP_VER=$(grep 'versionName' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          [ -n "$APP_VER" ] || APP_VER="1.7"
+          APP_VCODE=$(grep 'versionCode' app/build.gradle.kts | head -n 1 | grep -oE '[0-9]+' | head -n 1)
+          [ -n "$APP_VCODE" ] || APP_VCODE="8"
+          echo "APP_VERSION_NAME=$APP_VER" >> "$GITHUB_ENV"
+          echo "APP_VERSION_CODE=$APP_VCODE" >> "$GITHUB_ENV"
 
           SHA1_FP=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E '^\s*SHA-?1:' | head -n 1 | sed -E 's/.*SHA-?1:[[:space:]]*//')
           SHA256_FP=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E '^\s*SHA-?256:' | head -n 1 | sed -E 's/.*SHA-?256:[[:space:]]*//')
-
-          echo "SIGNING_SHA1=$SHA1_FP" >> "$GITHUB_ENV"
-          echo "SIGNING_SHA256=$SHA256_FP" >> "$GITHUB_ENV"
-          echo "KEYSTORE_SOURCE=$KEYSTORE_SOURCE" >> "$GITHUB_ENV"
+          echo "DEBUG_SHA1=$SHA1_FP" >> "$GITHUB_ENV"
 
           {
-            echo "### Info Penandatanganan APK"
+            echo "### Build APK Gratis Kas Blok D1 (v${APP_VER} · Build ${APP_VCODE})"
+            echo "- Paket: \`com.aistudio.kasblokd1.wqvnkm\`"
             echo "- Sumber Keystore: $KEYSTORE_SOURCE"
-            echo "- **SHA-1**: \`$SHA1_FP\`"
-            echo "- **SHA-256**: \`$SHA256_FP\`"
+            echo "- **SHA-1:** \`${SHA1_FP}\`"
+            echo "- **SHA-256:** \`${SHA256_FP}\`"
+            echo "- Wajib daftarkan **SHA-1** di **Firebase Console → Project Settings** agar Login Google warga tetap aktif."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Setup Gradle
@@ -86,59 +88,44 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Build Kas Blok D1 APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
-
-      - name: Prepare release APK
+      - name: Build Android APK
         run: |
-          mkdir -p release-assets
-          APP_VER=$(grep 'versionName' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-          [ -n "$APP_VER" ] || APP_VER="1.6"
-          echo "APP_VERSION_NAME=$APP_VER" >> "$GITHUB_ENV"
-          cp app/build/outputs/apk/debug/app-debug.apk "release-assets/Kas-Blok-D1-v${APP_VER}.apk"
-          ls -lh "release-assets/Kas-Blok-D1-v${APP_VER}.apk"
+          gradle :app:assembleDebug --no-daemon --stacktrace
+          mkdir -p release-apk
+          cp app/build/outputs/apk/debug/app-debug.apk "release-apk/Kas-Blok-D1-v${{ env.APP_VERSION_NAME }}.apk"
+          ls -lh "release-apk/Kas-Blok-D1-v${{ env.APP_VERSION_NAME }}.apk"
 
-      - name: Publish APK to GitHub Releases
+      - name: Publish Gratis APK to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: v${{ env.APP_VERSION_NAME }}-b${{ github.run_number }}
         run: |
-          APK_FILE="release-assets/Kas-Blok-D1-v${APP_VERSION_NAME}.apk"
-          cat << EOF > release-assets/notes.md
-          ### Aplikasi Android Kas Blok D1 v${APP_VERSION_NAME} (Build #${{ github.run_number }})
+          cat << EOF > release-apk/notes.md
+          ### Aplikasi Android Kas Blok D1 No. 1-21 v${{ env.APP_VERSION_NAME }}
 
-          **Sidik Jari Sertifikat (untuk Firebase Console → Project Settings → Add fingerprint):**
-          - **SHA-1:** \`${SIGNING_SHA1}\`
-          - **SHA-256:** \`${SIGNING_SHA256}\`
-          - **Sumber Keystore:** ${KEYSTORE_SOURCE}
+          [kas-version-code:${{ env.APP_VERSION_CODE }}] [kas-ci-build:${{ github.run_number }}]
 
-          **Cara Mengunduh & Memasang di HP Warga:**
-          1. Pastikan **SHA-1** di atas sudah didaftarkan di Firebase Console proyek Anda agar **Login Google** warga berfungsi (cukup sekali jika \`DEBUG_KEYSTORE_BASE64\` sudah tersimpan).
-          2. Ketuk file **Kas-Blok-D1-v${APP_VERSION_NAME}.apk** di bagian *Assets* di bawah untuk mengunduh langsung ke HP.
-          3. Bagikan file \`.apk\` ke grup WhatsApp Blok D1 (atau unggah ke Google Drive lalu tempel link-nya di menu Akun → Atur Link Update).
-          4. Buka aplikasi, masuk menggunakan **akun Google masing-masing**, pilih nomor rumah (\`D1-01\` s.d. \`D1-21\`), lalu tunggu persetujuan Bendahara sebelum mengakses data kas.
+          **Cara Mengunduh & Update Gratis:**
+          1. Di aplikasi **Kas Blok D1** di HP warga, banner **Update Gratis** muncul otomatis—cukup ketuk **Unduh Langsung APK**.
+          2. Atau ketuk file **\`Kas-Blok-D1-v${{ env.APP_VERSION_NAME }}.apk\`** di bagian *Assets* di bawah ini lalu pilih **Install / Update** (tanpa menghapus data kas & akun Google).
+
+          **Sidik Jari Signing APK (untuk Google Sign-In di Firebase):**
+          - **SHA-1:** \`${{ env.DEBUG_SHA1 }}\`
           EOF
-          sed -i 's/^          //' release-assets/notes.md
+          sed -i 's/^          //' release-apk/notes.md
 
           if gh release view "$TAG_NAME" > /dev/null 2>&1; then
-            gh release upload "$TAG_NAME" "$APK_FILE" --clobber
+            gh release upload "$TAG_NAME" "release-apk/Kas-Blok-D1-v${{ env.APP_VERSION_NAME }}.apk" --clobber
           else
-            gh release create "$TAG_NAME" "$APK_FILE" \
+            gh release create "$TAG_NAME" "release-apk/Kas-Blok-D1-v${{ env.APP_VERSION_NAME }}.apk" \
               --title "Kas Blok D1 $TAG_NAME" \
-              --notes-file release-assets/notes.md \
+              --notes-file release-apk/notes.md \
               --latest
           fi
 
-      - name: Upload backup Actions artifact
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Kas-Blok-D1-APK
-          path: release-assets/Kas-Blok-D1-v*.apk
-          retention-days: 30
-
-      - name: Upload reusable keystore backup artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: debug-keystore-base64-backup
-          path: release-assets/debug.keystore.base64.txt
+          path: release-apk/Kas-Blok-D1-v*.apk
           retention-days: 30

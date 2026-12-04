@@ -23,15 +23,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,39 +57,75 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.AppUpdateInfo
+import com.example.data.GithubReleaseChecker
 import com.example.ui.theme.Amber600
 import com.example.ui.theme.Emerald600
 
-fun openAppUpdateDownload(context: Context, appUpdate: AppUpdateInfo) {
-  val url = appUpdate.downloadUrl.trim()
-  if (url.isBlank()) {
+fun resolveUpdateDownloadUrl(appUpdate: AppUpdateInfo): String {
+  val explicit = appUpdate.downloadUrl.trim()
+  if (explicit.startsWith("https://") && !explicit.startsWith("https://play.google.com/", ignoreCase = true)) {
+    return explicit
+  }
+  val repo = GithubReleaseChecker.resolveEffectiveRepo(appUpdate, BuildConfig.GITHUB_REPO)
+  if (repo.isNotBlank()) return "https://github.com/$repo/releases/latest"
+  return ""
+}
+
+fun openAppUpdateDownload(context: Context, url: String) {
+  val clean = url.trim()
+  if (!clean.startsWith("https://")) {
     Toast.makeText(
       context,
-      "Tautan unduhan belum diisi Bendahara. Unduh APK versi ${appUpdate.latestVersionName} dari grup WhatsApp Blok D1.",
+      "Link unduhan APK belum diatur. Hubungi Bendahara atau bagikan file APK lewat WhatsApp.",
       Toast.LENGTH_LONG,
     ).show()
     return
   }
-  if (!url.startsWith("https://")) {
-    Toast.makeText(context, "Tautan unduhan tidak valid.", Toast.LENGTH_SHORT).show()
-    return
+  runCatching {
+    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(clean)))
+  }.onFailure {
+    Toast.makeText(context, "Tidak dapat membuka tautan unduhan.", Toast.LENGTH_SHORT).show()
   }
-  try {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-    context.startActivity(intent)
-  } catch (_: Exception) {
-    Toast.makeText(context, "Tidak dapat membuka tautan browser.", Toast.LENGTH_SHORT).show()
-  }
+}
+
+fun shareAppUpdateViaWhatsApp(context: Context, appUpdate: AppUpdateInfo) {
+  val versionLabel = appUpdate.latestVersionName.ifBlank { BuildConfig.VERSION_NAME }
+  val resolvedUrl = resolveUpdateDownloadUrl(appUpdate)
+  val linkLine =
+    if (resolvedUrl.startsWith("https://")) {
+      "\n\nLink unduh gratis APK terbaru:\n$resolvedUrl"
+    } else {
+      "\n\nFile APK akan dibagikan langsung di grup WhatsApp."
+    }
+  val notesLine =
+    if (appUpdate.releaseNotes.isNotBlank()) "\nCatatan: ${appUpdate.releaseNotes}" else ""
+  val text =
+    "Update Aplikasi Kas Blok D1 No. 1-21 (v$versionLabel)$notesLine$linkLine\n\nKetuk link lalu pilih Tetap Download → Buka → Install/Update (gratis & tidak menghapus data kas/akun Google)."
+  val sendIntent =
+    Intent(Intent.ACTION_SEND).apply {
+      type = "text/plain"
+      putExtra(Intent.EXTRA_SUBJECT, "Update Aplikasi Kas Blok D1 v$versionLabel")
+      putExtra(Intent.EXTRA_TEXT, text)
+    }
+  context.startActivity(Intent.createChooser(sendIntent, "Bagikan Update Aplikasi"))
 }
 
 @Composable
 fun AppUpdateBannerCard(
   appUpdate: AppUpdateInfo,
+  remoteCiBuildNumber: Int = 0,
   visible: Boolean,
   onDismissForSession: () -> Unit,
 ) {
   val context = LocalContext.current
-  val hasUpdate = appUpdate.isUpdateAvailable(BuildConfig.VERSION_CODE)
+  val hasUpdate =
+    appUpdate.isUpdateAvailable(
+      installedVersionCode = BuildConfig.VERSION_CODE,
+      installedVersionName = BuildConfig.VERSION_NAME,
+      installedCiBuildNumber = BuildConfig.CI_BUILD_NUMBER,
+      remoteCiBuildNumber = remoteCiBuildNumber,
+    )
+  val downloadUrl = remember(appUpdate) { resolveUpdateDownloadUrl(appUpdate) }
 
   AnimatedVisibility(visible = visible && hasUpdate) {
     Card(
@@ -129,15 +167,21 @@ fun AppUpdateBannerCard(
                 shape = RoundedCornerShape(50),
               ) {
                 Text(
-                  text = "UPDATE BARU",
+                  text = "UPDATE GRATIS",
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onPrimary,
                   fontWeight = FontWeight.Bold,
                   modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 )
               }
+              val versionBadge =
+                if (appUpdate.latestVersionName.isNotBlank()) {
+                  "v${BuildConfig.VERSION_NAME} → v${appUpdate.latestVersionName}"
+                } else {
+                  "Build ${BuildConfig.VERSION_CODE} → ${appUpdate.latestVersionCode}"
+                }
               Text(
-                text = "v${BuildConfig.VERSION_NAME} → v${appUpdate.latestVersionName}",
+                text = versionBadge,
                 style = MaterialTheme.typography.labelMedium,
                 color = Amber600,
                 fontWeight = FontWeight.SemiBold,
@@ -170,16 +214,22 @@ fun AppUpdateBannerCard(
         }
 
         Button(
-          onClick = { openAppUpdateDownload(context, appUpdate) },
+          onClick = { openAppUpdateDownload(context, downloadUrl) },
+          enabled = downloadUrl.startsWith("https://"),
           colors = ButtonDefaults.buttonColors(containerColor = Emerald600),
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth().height(48.dp).testTag("home_download_update_button"),
         ) {
-          Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+          Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(8.dp))
           Text(
-            if (appUpdate.downloadUrl.isNotBlank()) "Unduh Update v${appUpdate.latestVersionName}"
-            else "Cek Info Unduh v${appUpdate.latestVersionName}",
+            if (downloadUrl.endsWith(".apk", ignoreCase = true)) {
+              "Unduh Langsung APK (Gratis)"
+            } else if (downloadUrl.startsWith("https://")) {
+              "Unduh Pembaruan (v${appUpdate.latestVersionName})"
+            } else {
+              "Menunggu Link APK dari Bendahara"
+            }
           )
         }
       }
@@ -190,11 +240,25 @@ fun AppUpdateBannerCard(
 @Composable
 fun AppVersionCard(
   appUpdate: AppUpdateInfo,
+  remoteCiBuildNumber: Int = 0,
   isBendahara: Boolean,
+  isCheckingUpdate: Boolean = false,
+  updateCheckStatus: String? = null,
+  onCheckUpdateClick: () -> Unit = {},
   onEditUpdateInfoClick: () -> Unit,
 ) {
   val context = LocalContext.current
-  val hasUpdate = appUpdate.isUpdateAvailable(BuildConfig.VERSION_CODE)
+  val hasUpdate =
+    appUpdate.isUpdateAvailable(
+      installedVersionCode = BuildConfig.VERSION_CODE,
+      installedVersionName = BuildConfig.VERSION_NAME,
+      installedCiBuildNumber = BuildConfig.CI_BUILD_NUMBER,
+      remoteCiBuildNumber = remoteCiBuildNumber,
+    )
+  val downloadUrl = remember(appUpdate) { resolveUpdateDownloadUrl(appUpdate) }
+  val hasLink = downloadUrl.startsWith("https://")
+  val activeRepo =
+    GithubReleaseChecker.resolveEffectiveRepo(appUpdate, BuildConfig.GITHUB_REPO)
 
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -216,15 +280,24 @@ fun AppVersionCard(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "Versi Aplikasi",
+            text = "Versi & Update Otomatis",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
           )
+          val buildSuffix =
+            if (BuildConfig.CI_BUILD_NUMBER > 0) " · Rilis #${BuildConfig.CI_BUILD_NUMBER}" else ""
           Text(
-            text = "Kas Blok D1 · v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+            text = "Kas Blok D1 No. 1-21 · v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}$buildSuffix)",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+          if (activeRepo.isNotBlank()) {
+            Text(
+              text = "Sumber gratis: github.com/$activeRepo",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
         }
 
         Surface(
@@ -245,7 +318,12 @@ fun AppVersionCard(
               modifier = Modifier.size(14.dp),
             )
             Text(
-              text = if (hasUpdate) "Tersedia v${appUpdate.latestVersionName}" else "Sudah Terbaru",
+              text =
+                if (hasUpdate) {
+                  "Tersedia v${appUpdate.latestVersionName.ifBlank { appUpdate.latestVersionCode.toString() }}"
+                } else {
+                  "Sudah Terbaru"
+                },
               style = MaterialTheme.typography.labelSmall,
               color = if (hasUpdate) Amber600 else Emerald600,
               fontWeight = FontWeight.Bold,
@@ -262,58 +340,78 @@ fun AppVersionCard(
         )
       }
 
+      if (!updateCheckStatus.isNullOrBlank()) {
+        Text(
+          text = updateCheckStatus,
+          style = MaterialTheme.typography.bodySmall,
+          color = if (hasUpdate) Amber600 else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         OutlinedButton(
-          onClick = {
-            if (hasUpdate) {
-              Toast.makeText(
-                context,
-                "Tersedia versi baru v${appUpdate.latestVersionName}. Ketuk Unduh untuk memperbarui.",
-                Toast.LENGTH_SHORT,
-              ).show()
-            } else {
-              Toast.makeText(
-                context,
-                "Aplikasi Kas Blok D1 sudah versi terbaru (v${BuildConfig.VERSION_NAME}).",
-                Toast.LENGTH_SHORT,
-              ).show()
-            }
-          },
+          onClick = onCheckUpdateClick,
+          enabled = !isCheckingUpdate,
           shape = RoundedCornerShape(14.dp),
           contentPadding = PaddingValues(horizontal = 12.dp),
           modifier = Modifier.weight(1f).height(48.dp).testTag("check_app_update_button"),
         ) {
-          Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(6.dp))
-          Text("Cek Update")
+          if (isCheckingUpdate) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(6.dp))
+            Text("Memeriksa...")
+          } else {
+            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Cek Update")
+          }
         }
 
-        if (hasUpdate) {
+        if (hasLink) {
           Button(
-            onClick = { openAppUpdateDownload(context, appUpdate) },
+            onClick = { openAppUpdateDownload(context, downloadUrl) },
+            colors =
+              if (hasUpdate) ButtonDefaults.buttonColors(containerColor = Emerald600)
+              else ButtonDefaults.buttonColors(),
             shape = RoundedCornerShape(14.dp),
             contentPadding = PaddingValues(horizontal = 12.dp),
             modifier = Modifier.weight(1f).height(48.dp).testTag("account_download_update_button"),
           ) {
-            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Unduh v${appUpdate.latestVersionName}")
+            Text(if (hasUpdate) "Unduh APK" else "Link APK")
           }
         }
       }
 
       if (isBendahara) {
-        OutlinedButton(
-          onClick = onEditUpdateInfoClick,
-          shape = RoundedCornerShape(14.dp),
-          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("edit_app_update_info_button"),
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(8.dp))
-          Text("Atur Link Google Drive & Info Update")
+          OutlinedButton(
+            onClick = onEditUpdateInfoClick,
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            modifier = Modifier.weight(1f).height(48.dp).testTag("edit_app_update_info_button"),
+          ) {
+            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Atur Update")
+          }
+          OutlinedButton(
+            onClick = { shareAppUpdateViaWhatsApp(context, appUpdate) },
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            modifier = Modifier.weight(1f).height(48.dp).testTag("share_app_update_button"),
+          ) {
+            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Bagikan Link")
+          }
         }
       }
     }
@@ -336,25 +434,44 @@ fun EditAppUpdateDialog(
     } else {
       BuildConfig.VERSION_NAME
     }
+  val defaultRepo =
+    GithubReleaseChecker.resolveEffectiveRepo(initialInfo, BuildConfig.GITHUB_REPO)
+  val initialNonPlayUrl =
+    initialInfo.downloadUrl.takeUnless {
+      it.startsWith("https://play.google.com/", ignoreCase = true)
+    }.orEmpty()
 
   var versionName by remember { mutableStateOf(defaultName) }
   var versionCodeStr by remember { mutableStateOf(defaultCode.toString()) }
-  var downloadUrl by remember { mutableStateOf(initialInfo.downloadUrl) }
+  var githubRepo by remember { mutableStateOf(defaultRepo) }
+  var downloadUrl by remember { mutableStateOf(initialNonPlayUrl) }
   var releaseNotes by remember { mutableStateOf(initialInfo.releaseNotes) }
   var errorText by remember { mutableStateOf<String?>(null) }
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Link & Info Update APK") },
+    title = { Text("Pengaturan Update APK Gratis") },
     text = {
       Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(
-          text = "Setiap Bendahara memasang versi baru, aplikasi otomatis memperbarui versi cloud. Tempel link Google Drive APK di sini agar warga bisa mengunduh langsung.",
+          text = "100% gratis tanpa biaya Google Play. Cukup isi repositori GitHub publik (otomatis terisi saat dibangun via GitHub Actions) atau tempel link APK dari Google Drive. Perubahan nama warga, iuran, & mutasi sudah tersinkron cloud tanpa update APK.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        OutlinedTextField(
+          value = githubRepo,
+          onValueChange = {
+            githubRepo = it.take(100)
+            errorText = null
+          },
+          label = { Text("Repo GitHub Publik (otomatis cek rilis APK)") },
+          placeholder = { Text("contoh: namauser/kas-blok-d1") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("update_github_repo_input"),
         )
 
         Row(
@@ -367,7 +484,7 @@ fun EditAppUpdateDialog(
               versionName = it.take(24)
               errorText = null
             },
-            label = { Text("Versi (mis. 1.1)") },
+            label = { Text("Versi Baru") },
             singleLine = true,
             modifier = Modifier.weight(1f).testTag("update_version_name_input"),
           )
@@ -390,7 +507,7 @@ fun EditAppUpdateDialog(
             downloadUrl = it.take(300)
             errorText = null
           },
-          label = { Text("Link Google Drive (https://...)") },
+          label = { Text("Link Cadangan APK (Google Drive / GitHub)") },
           placeholder = { Text("https://drive.google.com/...") },
           singleLine = true,
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -422,6 +539,11 @@ fun EditAppUpdateDialog(
       Button(
         onClick = {
           val parsedCode = versionCodeStr.toLongOrNull() ?: 0L
+          val cleanRepo = GithubReleaseChecker.normalizeRepo(githubRepo)
+          if (githubRepo.isNotBlank() && cleanRepo.isEmpty()) {
+            errorText = "Format repo GitHub tidak valid. Gunakan: pemilik/nama-repo"
+            return@Button
+          }
           val cleanUrl = downloadUrl.trim()
           if (versionName.trim().isEmpty()) {
             errorText = "Nama versi wajib diisi."
@@ -432,15 +554,20 @@ fun EditAppUpdateDialog(
             return@Button
           }
           if (cleanUrl.isNotEmpty() && !cleanUrl.startsWith("https://")) {
-            errorText = "Link unduhan wajib diawali https:// (contoh link Google Drive)."
+            errorText = "Link unduhan wajib diawali https://."
             return@Button
           }
+          val effectiveUrl =
+            cleanUrl.ifBlank {
+              if (cleanRepo.isNotBlank()) "https://github.com/$cleanRepo/releases/latest" else ""
+            }
           onSave(
             AppUpdateInfo(
               latestVersionCode = parsedCode,
               latestVersionName = versionName.trim(),
-              downloadUrl = cleanUrl,
+              downloadUrl = effectiveUrl,
               releaseNotes = releaseNotes.trim(),
+              githubRepo = cleanRepo,
             ),
           ) { res ->
             res.fold(

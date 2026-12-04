@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
 import com.example.auth.signOutGoogle
+import com.example.data.GithubReleaseChecker
 import com.example.data.MonthlyTransactionsDoc
 import com.example.data.SessionRole
 import com.example.data.UiState
@@ -110,8 +111,12 @@ fun MainBankingShell(
   val migrationUiState by viewModel.migrationUiState.collectAsStateWithLifecycle()
   val stagedRelationalTables by viewModel.relationalCsvTables.collectAsStateWithLifecycle()
   val hasBundledMigration by viewModel.hasBundledMigration.collectAsStateWithLifecycle()
+  val liveGithubRelease by viewModel.liveGithubRelease.collectAsStateWithLifecycle()
+  val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+  val updateCheckStatus by viewModel.updateCheckStatus.collectAsStateWithLifecycle()
 
   val snackbarHostState = remember { SnackbarHostState() }
+
   LaunchedEffect(Unit) {
     viewModel.checkBundledMigration(context)
     viewModel.snackbarEvents.collect { message ->
@@ -254,7 +259,30 @@ fun MainBankingShell(
         installedVersionName = BuildConfig.VERSION_NAME,
       )
     }
+    viewModel.autoCheckGithubUpdateIfNeeded(ledgerConfig)
   }
+
+  val effectiveAppUpdate =
+    remember(ledgerConfig.appUpdate, liveGithubRelease) {
+      GithubReleaseChecker.mergeUpdateSources(
+        cloudInfo = ledgerConfig.parsedAppUpdate(),
+        githubRelease = liveGithubRelease,
+        installedVersionCode = BuildConfig.VERSION_CODE,
+        installedVersionName = BuildConfig.VERSION_NAME,
+        installedCiBuild = BuildConfig.CI_BUILD_NUMBER,
+        buildConfigRepo = BuildConfig.GITHUB_REPO,
+      )
+    }
+  val remoteCiBuildNumber =
+    liveGithubRelease?.let { gh ->
+      if (effectiveAppUpdate.downloadUrl == gh.apkDownloadUrl ||
+        effectiveAppUpdate.latestVersionName == gh.versionName
+      ) {
+        gh.ciBuildNumber
+      } else {
+        0
+      }
+    } ?: 0
 
   val yearSummary =
     when (val ys = yearSummaryState) {
@@ -380,6 +408,8 @@ fun MainBankingShell(
                   onRejectAccessRequest = viewModel::rejectAccessRequest,
                   updateBannerDismissed = updateBannerDismissed,
                   onDismissUpdateBanner = { updateBannerDismissed = true },
+                  effectiveAppUpdate = effectiveAppUpdate,
+                  remoteCiBuildNumber = remoteCiBuildNumber,
                   hasBundledMigration = hasBundledMigration,
                   onOpenBundledMigration = {
                     viewModel.loadMigrationFromBundledAsset(context, selectedYear, ledgerConfig)
@@ -463,6 +493,19 @@ fun MainBankingShell(
                     showSpreadsheetMigrationDialog = true
                   },
                   onSignOutGoogle = handleGoogleSignOut,
+                  effectiveAppUpdate = effectiveAppUpdate,
+                  remoteCiBuildNumber = remoteCiBuildNumber,
+                  isCheckingUpdate = isCheckingUpdate,
+                  updateCheckStatus = updateCheckStatus,
+                  onCheckUpdateClick = { viewModel.checkAppUpdateNow(ledgerConfig) },
+                  onDeleteAccount = { onDone ->
+                    viewModel.deleteMyAccount { res ->
+                      if (res.isSuccess) {
+                        signOutGoogle(credentialManager = credentialManager, scope = scope)
+                      }
+                      onDone(res)
+                    }
+                  },
                 )
             }
           }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.AccessCheckResult
 import com.example.data.AccessRequest
 import com.example.data.AppUpdateInfo
@@ -11,6 +12,9 @@ import com.example.data.AppsScriptSyncClient
 import com.example.data.BlockAnnouncement
 import com.example.data.BlokD1Directory
 import com.example.data.CashTransaction
+import com.example.data.GithubReleaseCheckResult
+import com.example.data.GithubReleaseChecker
+import com.example.data.GithubReleaseInfo
 import com.example.data.HouseTenantRecord
 import com.example.data.LedgerConfig
 import com.example.data.MigrationUiState
@@ -86,7 +90,17 @@ class TreasuryViewModel(
   val hasBundledMigration: StateFlow<Boolean> = _hasBundledMigration.asStateFlow()
 
   private val _isReady = MutableStateFlow(false)
-  private var syncedVersionCode: Long = -1L
+  private var syncedVersionKey: String = ""
+  private var didAutoCheckUpdate = false
+
+  private val _liveGithubRelease = MutableStateFlow<GithubReleaseInfo?>(null)
+  val liveGithubRelease: StateFlow<GithubReleaseInfo?> = _liveGithubRelease.asStateFlow()
+
+  private val _isCheckingUpdate = MutableStateFlow(false)
+  val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
+
+  private val _updateCheckStatus = MutableStateFlow<String?>(null)
+  val updateCheckStatus: StateFlow<String?> = _updateCheckStatus.asStateFlow()
 
   private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 6)
   val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
@@ -743,16 +757,31 @@ class TreasuryViewModel(
     installedVersionName: String,
   ) {
     if (_sessionRole.value !is SessionRole.Bendahara) return
-    val installedLong = installedVersionCode.toLong()
-    if (syncedVersionCode == installedLong) return
-    syncedVersionCode = installedLong
+    val ciRepo = GithubReleaseChecker.normalizeRepo(BuildConfig.GITHUB_REPO)
+    val syncKey = "$installedVersionCode:$ciRepo"
+    if (syncedVersionKey == syncKey) return
+    syncedVersionKey = syncKey
 
+    val installedLong = installedVersionCode.toLong()
     val currentCloud = ledgerConfig.parsedAppUpdate()
-    if (installedLong > currentCloud.latestVersionCode) {
+    val needsVersionBump = installedLong > currentCloud.latestVersionCode
+    val needsRepoFill = ciRepo.isNotBlank() && currentCloud.githubRepo.isBlank()
+
+    if (needsVersionBump || needsRepoFill) {
+      val nextRepo = currentCloud.githubRepo.ifBlank { ciRepo }
+      val nextUrl =
+        currentCloud.downloadUrl.takeIf {
+          it.startsWith("https://") && !it.startsWith("https://play.google.com/", ignoreCase = true)
+        }
+          ?: if (nextRepo.isNotBlank()) "https://github.com/$nextRepo/releases/latest" else ""
       val updated =
         currentCloud.copy(
-          latestVersionCode = installedLong,
-          latestVersionName = installedVersionName,
+          latestVersionCode = maxOf(installedLong, currentCloud.latestVersionCode),
+          latestVersionName =
+            if (needsVersionBump || currentCloud.latestVersionName.isBlank()) installedVersionName
+            else currentCloud.latestVersionName,
+          downloadUrl = nextUrl,
+          githubRepo = nextRepo,
           releaseNotes =
             currentCloud.releaseNotes.ifBlank {
               "Pembaruan aplikasi Kas Blok D1 versi $installedVersionName."
@@ -760,10 +789,114 @@ class TreasuryViewModel(
         )
       viewModelScope.launch {
         val res = repository.updateAppUpdateInfo(updated)
-        if (res.isSuccess) {
+        if (res.isSuccess && needsVersionBump) {
           _snackbarEvents.tryEmit("Versi baru v$installedVersionName otomatis disinkronkan ke seluruh warga.")
         }
       }
+    }
+  }
+
+  fun autoCheckGithubUpdateIfNeeded(ledgerConfig: LedgerConfig) {
+    if (didAutoCheckUpdate) return
+    val repo =
+      GithubReleaseChecker.resolveEffectiveRepo(
+        cloudInfo = ledgerConfig.parsedAppUpdate(),
+        buildConfigRepo = BuildConfig.GITHUB_REPO,
+      )
+    if (repo.isBlank()) return
+    didAutoCheckUpdate = true
+    viewModelScope.launch {
+      when (val res = GithubReleaseChecker.fetchLatestRelease(repo)) {
+        is GithubReleaseCheckResult.Success -> _liveGithubRelease.value = res.release
+        is GithubReleaseCheckResult.RepoUnavailable,
+        is GithubReleaseCheckResult.Error -> Unit
+      }
+    }
+  }
+
+  fun checkAppUpdateNow(ledgerConfig: LedgerConfig) {
+    if (_isCheckingUpdate.value) return
+    val cloud = ledgerConfig.parsedAppUpdate()
+    val repo =
+      GithubReleaseChecker.resolveEffectiveRepo(
+        cloudInfo = cloud,
+        buildConfigRepo = BuildConfig.GITHUB_REPO,
+      )
+    if (repo.isBlank()) {
+      val hasCloudUpdate =
+        cloud.isUpdateAvailable(
+          installedVersionCode = BuildConfig.VERSION_CODE,
+          installedVersionName = BuildConfig.VERSION_NAME,
+          installedCiBuildNumber = BuildConfig.CI_BUILD_NUMBER,
+        )
+      val msg =
+        if (hasCloudUpdate) {
+          "Tersedia versi baru v${cloud.latestVersionName}. Ketuk Unduh untuk memperbarui."
+        } else {
+          "Aplikasi Kas Blok D1 sudah versi terbaru (v${BuildConfig.VERSION_NAME})."
+        }
+      _updateCheckStatus.value = msg
+      _snackbarEvents.tryEmit(msg)
+      return
+    }
+
+    viewModelScope.launch {
+      _isCheckingUpdate.value = true
+      _updateCheckStatus.value = "Memeriksa rilis terbaru..."
+      when (val res = GithubReleaseChecker.fetchLatestRelease(repo)) {
+        is GithubReleaseCheckResult.Success -> {
+          _liveGithubRelease.value = res.release
+          val merged =
+            GithubReleaseChecker.mergeUpdateSources(
+              cloudInfo = cloud,
+              githubRelease = res.release,
+              installedVersionCode = BuildConfig.VERSION_CODE,
+              installedVersionName = BuildConfig.VERSION_NAME,
+              installedCiBuild = BuildConfig.CI_BUILD_NUMBER,
+              buildConfigRepo = BuildConfig.GITHUB_REPO,
+            )
+          val remoteCi =
+            if (merged.downloadUrl == res.release.apkDownloadUrl || merged.latestVersionName == res.release.versionName)
+              res.release.ciBuildNumber
+            else 0
+          val hasUpdate =
+            merged.isUpdateAvailable(
+              installedVersionCode = BuildConfig.VERSION_CODE,
+              installedVersionName = BuildConfig.VERSION_NAME,
+              installedCiBuildNumber = BuildConfig.CI_BUILD_NUMBER,
+              remoteCiBuildNumber = remoteCi,
+            )
+          val msg =
+            if (hasUpdate) {
+              "Tersedia versi baru v${merged.latestVersionName}! Ketuk Unduh Langsung APK untuk pasang."
+            } else {
+              "Sudah versi terbaru (v${BuildConfig.VERSION_NAME})."
+            }
+          _updateCheckStatus.value = msg
+          _snackbarEvents.tryEmit(msg)
+        }
+        is GithubReleaseCheckResult.RepoUnavailable -> {
+          val hasCloudUpdate =
+            cloud.isUpdateAvailable(
+              installedVersionCode = BuildConfig.VERSION_CODE,
+              installedVersionName = BuildConfig.VERSION_NAME,
+              installedCiBuildNumber = BuildConfig.CI_BUILD_NUMBER,
+            )
+          val msg =
+            if (hasCloudUpdate) {
+              "Tersedia versi baru v${cloud.latestVersionName} dari info Bendahara."
+            } else {
+              "Rilis GitHub ($repo) belum tersedia/privat. Gunakan link Google Drive cadangan bila perlu."
+            }
+          _updateCheckStatus.value = msg
+          _snackbarEvents.tryEmit(msg)
+        }
+        is GithubReleaseCheckResult.Error -> {
+          _updateCheckStatus.value = res.message
+          _snackbarEvents.tryEmit(res.message)
+        }
+      }
+      _isCheckingUpdate.value = false
     }
   }
 
@@ -774,6 +907,18 @@ class TreasuryViewModel(
       val res = repository.updateAppUpdateInfo(info)
       _isMutating.value = false
       if (res.isSuccess) _snackbarEvents.tryEmit("Info pembaruan aplikasi berhasil disimpan.")
+      onDone(res)
+    }
+  }
+
+  fun deleteMyAccount(onDone: (Result<Unit>) -> Unit) {
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.deleteCurrentUserAccountData()
+      _isMutating.value = false
+      if (res.isSuccess) {
+        _snackbarEvents.tryEmit("Akun dan data profil pribadi Anda berhasil dihapus.")
+      }
       onDone(res)
     }
   }

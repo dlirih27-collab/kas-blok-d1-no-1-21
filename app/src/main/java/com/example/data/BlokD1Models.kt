@@ -230,10 +230,23 @@ data class AppUpdateInfo(
   val latestVersionName: String = "",
   val downloadUrl: String = "",
   val releaseNotes: String = "",
+  val githubRepo: String = "",
   val updatedAtMillis: Long = 0L,
 ) {
-  fun isUpdateAvailable(installedVersionCode: Int): Boolean =
-    latestVersionCode > installedVersionCode.toLong() && latestVersionName.isNotBlank()
+  fun isUpdateAvailable(
+    installedVersionCode: Int,
+    installedVersionName: String = "",
+    installedCiBuildNumber: Int = 0,
+    remoteCiBuildNumber: Int = 0,
+  ): Boolean {
+    if (latestVersionName.isBlank() && latestVersionCode <= 0L) return false
+    if (latestVersionCode > installedVersionCode.toLong()) return true
+    if (latestVersionCode > 0L && latestVersionCode < installedVersionCode.toLong()) return false
+    val verCmp = compareSemanticVersions(latestVersionName, installedVersionName)
+    if (verCmp != 0) return verCmp > 0
+    if (installedCiBuildNumber > 0 && remoteCiBuildNumber > installedCiBuildNumber) return true
+    return false
+  }
 
   fun isValidHttpsUrl(): Boolean {
     val clean = downloadUrl.trim()
@@ -246,10 +259,27 @@ data class AppUpdateInfo(
       "latestVersionName" to latestVersionName.trim().take(24),
       "downloadUrl" to downloadUrl.trim().take(300),
       "releaseNotes" to releaseNotes.trim().take(300),
+      "githubRepo" to GithubReleaseChecker.normalizeRepo(githubRepo).take(100),
       "updatedAtMillis" to updatedAtMillis,
     )
 
   companion object {
+    fun compareSemanticVersions(remote: String, installed: String): Int {
+      val cleanRemote = remote.trim().removePrefix("v").removePrefix("V")
+      val cleanInstalled = installed.trim().removePrefix("v").removePrefix("V")
+      if (cleanRemote.isBlank() || cleanInstalled.isBlank()) return 0
+      val rParts = cleanRemote.split('.').mapNotNull { it.takeWhile(Char::isDigit).toIntOrNull() }
+      val iParts = cleanInstalled.split('.').mapNotNull { it.takeWhile(Char::isDigit).toIntOrNull() }
+      if (rParts.isEmpty() || iParts.isEmpty()) return 0
+      val maxLen = maxOf(rParts.size, iParts.size)
+      for (idx in 0 until maxLen) {
+        val rv = rParts.getOrElse(idx) { 0 }
+        val iv = iParts.getOrElse(idx) { 0 }
+        if (rv != iv) return rv.compareTo(iv)
+      }
+      return 0
+    }
+
     fun fromMap(map: Map<String, Any?>?): AppUpdateInfo {
       if (map == null) return AppUpdateInfo()
       return AppUpdateInfo(
@@ -257,6 +287,7 @@ data class AppUpdateInfo(
         latestVersionName = map["latestVersionName"] as? String ?: "",
         downloadUrl = map["downloadUrl"] as? String ?: "",
         releaseNotes = map["releaseNotes"] as? String ?: "",
+        githubRepo = map["githubRepo"] as? String ?: "",
         updatedAtMillis = (map["updatedAtMillis"] as? Number)?.toLong() ?: 0L,
       )
     }

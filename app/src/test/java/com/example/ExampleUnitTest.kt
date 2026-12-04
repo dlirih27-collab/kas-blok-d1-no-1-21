@@ -3,6 +3,7 @@ package com.example
 import com.example.data.AccessRequest
 import com.example.data.AppUpdateInfo
 import com.example.data.BlokD1Directory
+import com.example.data.GithubReleaseChecker
 import com.example.data.HouseTenantRecord
 import com.example.data.LedgerConfig
 import com.example.data.PaymentInfo
@@ -93,20 +94,31 @@ class ExampleUnitTest {
   fun appUpdate_detectsNewerVersionAndValidatesHttpsUrl() {
     val newer =
       AppUpdateInfo(
-        latestVersionCode = 2L,
-        latestVersionName = "1.1",
-        downloadUrl = "https://drive.google.com/file/d/abc/view",
+        latestVersionCode = 8L,
+        latestVersionName = "1.7",
+        downloadUrl = "https://github.com/warga/kas-blok-d1/releases/latest",
+        githubRepo = "https://github.com/warga/kas-blok-d1.git",
       )
-    assertTrue(newer.isUpdateAvailable(installedVersionCode = 1))
-    assertFalse(newer.isUpdateAvailable(installedVersionCode = 2))
+    assertTrue(newer.isUpdateAvailable(installedVersionCode = 7, installedVersionName = "1.6"))
+    assertFalse(newer.isUpdateAvailable(installedVersionCode = 8, installedVersionName = "1.7"))
+    assertTrue(
+      newer.isUpdateAvailable(
+        installedVersionCode = 8,
+        installedVersionName = "1.7",
+        installedCiBuildNumber = 4,
+        remoteCiBuildNumber = 5,
+      )
+    )
     assertTrue(newer.isValidHttpsUrl())
 
     val badUrl = newer.copy(downloadUrl = "http://insecure.example.com/app.apk")
     assertFalse(badUrl.isValidHttpsUrl())
 
     val config = LedgerConfig(appUpdate = newer.toFirestoreMap())
-    assertEquals("1.1", config.parsedAppUpdate().latestVersionName)
-    assertEquals(2L, config.parsedAppUpdate().latestVersionCode)
+    assertEquals("1.7", config.parsedAppUpdate().latestVersionName)
+    assertEquals(8L, config.parsedAppUpdate().latestVersionCode)
+    assertEquals("warga/kas-blok-d1", GithubReleaseChecker.normalizeRepo(newer.githubRepo))
+    assertEquals("warga/kas-blok-d1", config.parsedAppUpdate().githubRepo)
   }
 
   @Test

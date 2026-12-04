@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AccessRequest
 import com.example.data.BlockAnnouncement
+import com.example.data.AppUpdateInfo
 import com.example.data.BlokD1Directory
 import com.example.data.CashTransaction
 import com.example.data.LedgerConfig
@@ -103,6 +104,8 @@ fun DashboardTab(
   onRejectAccessRequest: (request: AccessRequest, reason: String, onDone: (Result<Unit>) -> Unit) -> Unit,
   updateBannerDismissed: Boolean,
   onDismissUpdateBanner: () -> Unit,
+  effectiveAppUpdate: AppUpdateInfo = ledgerConfig.parsedAppUpdate(),
+  remoteCiBuildNumber: Int = 0,
   hasBundledMigration: Boolean,
   onOpenBundledMigration: () -> Unit,
 ) {
@@ -139,7 +142,8 @@ fun DashboardTab(
 
     item {
       AppUpdateBannerCard(
-        appUpdate = ledgerConfig.parsedAppUpdate(),
+        appUpdate = effectiveAppUpdate,
+        remoteCiBuildNumber = remoteCiBuildNumber,
         visible = !updateBannerDismissed,
         onDismissForSession = onDismissUpdateBanner,
       )
