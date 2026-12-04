@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimal house roof + chimney + 2x2 window + D1 ledger bar inside the 66dp safe zone -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M54,30L30,49h5.5v19.5h37V49H78l-9,-7.1V34h-5.5v3.5L54,30zM54,36.4l13,10.3V63H41V46.7L54,36.4z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M48.5,47.5h4.5v4.5h-4.5zM55,47.5h4.5v4.5H55zM48.5,54h4.5v4.5h-4.5zM55,54h4.5v4.5H55z" />
+</vector>
