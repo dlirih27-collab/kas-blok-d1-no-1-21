@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -82,6 +83,7 @@ fun PaymentInfoCard(
   isBendahara: Boolean,
   onShowQrisClick: () -> Unit,
   onEditPaymentInfoClick: () -> Unit,
+  onConfirmPaymentClick: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -216,11 +218,23 @@ fun PaymentInfoCard(
           Button(
             onClick = onShowQrisClick,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth().height(46.dp).testTag("show_qris_button"),
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("show_qris_button"),
           ) {
             Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text("Tampilkan Kode QRIS Blok D1")
+          }
+        }
+
+        if (onConfirmPaymentClick != null) {
+          OutlinedButton(
+            onClick = onConfirmPaymentClick,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("confirm_payment_wa_button"),
+          ) {
+            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Konfirmasi Sudah Bayar via WA")
           }
         }
       }
@@ -233,6 +247,7 @@ fun QrisPreviewDialog(
   paymentInfo: PaymentInfo,
   qrisBase64: String?,
   monthlyFee: Long,
+  onConfirmPaymentClick: (() -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -311,6 +326,17 @@ fun QrisPreviewDialog(
                 Icon(Icons.Default.ContentCopy, contentDescription = "Salin nomor rekening")
               }
             }
+          }
+        }
+        if (onConfirmPaymentClick != null) {
+          OutlinedButton(
+            onClick = onConfirmPaymentClick,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().height(46.dp).testTag("qris_confirm_wa_button"),
+          ) {
+            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Konfirmasi Transfer via WA")
           }
         }
       }

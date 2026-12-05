@@ -578,3 +578,68 @@ private fun LegendDot(color: Color, label: String) {
     )
   }
 }
+
+@Composable
+fun CombinedAnalyticsCard(
+  monthlyIncome: Map<String, Long>,
+  monthlyExpense: Map<String, Long>,
+  selectedMonth: Int,
+  totalDuesIncome: Long,
+  totalOtherIncome: Long,
+  categoryExpenses: Map<String, Long>,
+  onMonthTapped: (Int) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var activeChartTab by remember { mutableIntStateOf(0) } // 0 = Arus Kas, 1 = Komposisi
+
+  Column(
+    modifier = modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "Analisis Keuangan",
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.onBackground,
+      )
+      Row(
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(50))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+      ) {
+        ChartTogglePill(
+          text = "Arus Kas",
+          selected = activeChartTab == 0,
+          onClick = { activeChartTab = 0 },
+        )
+        ChartTogglePill(
+          text = "Komposisi",
+          selected = activeChartTab == 1,
+          onClick = { activeChartTab = 1 },
+        )
+      }
+    }
+
+    if (activeChartTab == 0) {
+      MonthlyCashflowBarChart(
+        monthlyIncome = monthlyIncome,
+        monthlyExpense = monthlyExpense,
+        selectedMonth = selectedMonth,
+        onMonthTapped = onMonthTapped,
+      )
+    } else {
+      TreasuryDonutChartCard(
+        totalDuesIncome = totalDuesIncome,
+        totalOtherIncome = totalOtherIncome,
+        categoryExpenses = categoryExpenses,
+      )
+    }
+  }
+}

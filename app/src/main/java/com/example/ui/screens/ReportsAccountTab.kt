@@ -83,15 +83,21 @@ import com.example.data.MonthlyTransactionsDoc
 import com.example.data.PaymentInfo
 import com.example.data.SessionRole
 import com.example.data.YearlyLedgerSummary
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.SettingsBrightness
 import com.example.ui.components.AccessRequestsManagementDialog
 import com.example.ui.components.AppVersionCard
 import com.example.ui.components.DeleteAccountConfirmDialog
 import com.example.ui.components.EditAppUpdateDialog
 import com.example.ui.components.EditPaymentInfoDialog
+import com.example.ui.components.MonthlyCashflowBarChart
 import com.example.ui.components.PrivacyPolicyDialog
+import com.example.ui.components.TreasuryDonutChartCard
 import com.example.ui.theme.BankingNumberStyle
 import com.example.ui.theme.Coral600
 import com.example.ui.theme.Emerald600
+import com.example.ui.theme.ThemeMode
 import com.example.util.CurrencyFormat
 import com.example.util.DuesReminderScheduler
 
@@ -138,6 +144,11 @@ fun ReportsAccountTab(
   isCheckingUpdate: Boolean = false,
   updateCheckStatus: String? = null,
   onCheckUpdateClick: () -> Unit = {},
+  activeSubTab: Int = 0, // 0 = Laporan Kas, 1 = Akun & Pengaturan
+  onSubTabChange: (Int) -> Unit = {},
+  themeMode: ThemeMode = ThemeMode.SYSTEM,
+  onThemeModeChange: (ThemeMode) -> Unit = {},
+  onMonthSelect: (Int) -> Unit = {},
   onDeleteAccount: (onDone: (Result<Unit>) -> Unit) -> Unit = { it(Result.success(Unit)) },
 ) {
   val context = LocalContext.current
@@ -216,8 +227,30 @@ fun ReportsAccountTab(
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
-    // Summary statement card
+    // Segmented switcher: Laporan Kas vs Akun & Pengaturan
     item {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        FilterChip(
+          selected = activeSubTab == 0,
+          onClick = { onSubTabChange(0) },
+          label = { Text("Laporan Kas") },
+          modifier = Modifier.weight(1f).testTag("subtab_laporan_chip"),
+        )
+        FilterChip(
+          selected = activeSubTab == 1,
+          onClick = { onSubTabChange(1) },
+          label = { Text("Akun & Pengaturan") },
+          modifier = Modifier.weight(1f).testTag("subtab_pengaturan_chip"),
+        )
+      }
+    }
+
+    if (activeSubTab == 0) {
+      // Summary statement card
+      item {
       Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(20.dp),
@@ -305,6 +338,72 @@ fun ReportsAccountTab(
         }
       }
     }
+
+      // Grafik Bulanan & Komposisi Dana Lengkap di tab Laporan
+      item {
+        MonthlyCashflowBarChart(
+          monthlyIncome = yearSummary.monthlyIncome,
+          monthlyExpense = yearSummary.monthlyExpense,
+          selectedMonth = selectedMonth,
+          onMonthTapped = onMonthSelect,
+        )
+      }
+
+      item {
+        TreasuryDonutChartCard(
+          totalDuesIncome = yearSummary.totalDuesIncome,
+          totalOtherIncome = yearSummary.totalOtherIncome,
+          categoryExpenses = yearSummary.categoryExpenses,
+        )
+      }
+    } else {
+      // Pengaturan Tema Tampilan (Ikuti Sistem / Terang / Gelap)
+      item {
+        Card(
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          shape = RoundedCornerShape(20.dp),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
+        ) {
+          Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Text(
+              text = "Tema Tampilan",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+              text = "Pilih tampilan terang, gelap elegan, atau ikuti pengaturan HP Anda.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              ThemeMode.entries.forEach { mode ->
+                val icon =
+                  when (mode) {
+                    ThemeMode.SYSTEM -> Icons.Default.SettingsBrightness
+                    ThemeMode.LIGHT -> Icons.Default.LightMode
+                    ThemeMode.DARK -> Icons.Default.DarkMode
+                  }
+                FilterChip(
+                  selected = themeMode == mode,
+                  onClick = { onThemeModeChange(mode) },
+                  leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                  label = { Text(mode.label) },
+                  modifier = Modifier.weight(1f).testTag("theme_mode_${mode.name.lowercase()}"),
+                )
+              }
+            }
+          }
+        }
+      }
 
     // Pengingat Jatuh Tempo Iuran Bulanan (Tersedia untuk Warga & Bendahara)
     item {
@@ -592,16 +691,17 @@ fun ReportsAccountTab(
       }
     }
 
-    item {
-      AppVersionCard(
-        appUpdate = effectiveAppUpdate,
-        remoteCiBuildNumber = remoteCiBuildNumber,
-        isBendahara = isBendahara,
-        isCheckingUpdate = isCheckingUpdate,
-        updateCheckStatus = updateCheckStatus,
-        onCheckUpdateClick = onCheckUpdateClick,
-        onEditUpdateInfoClick = { showAppUpdateDialog = true },
-      )
+      item {
+        AppVersionCard(
+          appUpdate = effectiveAppUpdate,
+          remoteCiBuildNumber = remoteCiBuildNumber,
+          isBendahara = isBendahara,
+          isCheckingUpdate = isCheckingUpdate,
+          updateCheckStatus = updateCheckStatus,
+          onCheckUpdateClick = onCheckUpdateClick,
+          onEditUpdateInfoClick = { showAppUpdateDialog = true },
+        )
+      }
     }
   }
 

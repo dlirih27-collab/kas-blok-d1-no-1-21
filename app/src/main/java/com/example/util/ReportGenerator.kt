@@ -89,6 +89,71 @@ object ContactLauncher {
       Result.failure(e)
     }
   }
+
+  fun sendPaymentConfirmation(
+    context: Context,
+    treasurerName: String,
+    houseId: String?,
+    residentName: String?,
+    monthName: String,
+    year: Int,
+    monthlyFee: Long,
+  ) {
+    val houseLabel =
+      if (!houseId.isNullOrBlank()) "$houseId (${residentName.orEmpty().ifBlank { houseId }})"
+      else "warga Blok D1"
+    val body =
+      "Halo ${treasurerName.ifBlank { "Bendahara Blok D1" }}, saya dari rumah $houseLabel sudah transfer iuran kas Blok D1 bulan $monthName $year sebesar ${CurrencyFormat.formatRupiah(monthlyFee)}. Mohon dicek ya, terima kasih."
+    val intent =
+      Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, "Konfirmasi Transfer Iuran Kas Blok D1")
+        putExtra(Intent.EXTRA_TEXT, body)
+      }
+    context.startActivity(Intent.createChooser(intent, "Kirim Konfirmasi ke WhatsApp"))
+  }
+
+  fun shareUnpaidSummaryToWhatsApp(
+    context: Context,
+    ledger: LedgerConfig,
+    summary: YearlyLedgerSummary,
+    month: Int,
+  ) {
+    val year = summary.year.toInt()
+    val monthName = BlokD1Directory.monthNamesFull[(month - 1).coerceIn(0, 11)]
+    val unpaid =
+      ledger.orderedResidents().filter { (houseId, _) ->
+        !summary.isHousePaid(houseId, month)
+      }
+    val text =
+      if (unpaid.isEmpty()) {
+        "Alhamdulillah, seluruh 21 rumah Blok D1 sudah lunas iuran bulan $monthName $year. Terima kasih atas partisipasinya!"
+      } else {
+        buildString {
+          appendLine("Assalamu'alaikum / Selamat pagi Bapak/Ibu warga Blok D1.")
+          appendLine("Izin mengingatkan iuran kas wajib bulan *$monthName $year* (${CurrencyFormat.formatRupiah(ledger.monthlyFee)}/rumah).")
+          appendLine()
+          appendLine("Rumah yang belum tercatat lunas (${unpaid.size} rumah):")
+          unpaid.forEachIndexed { index, (houseId, name) ->
+            appendLine("${index + 1}. $houseId — $name")
+          }
+          val payment = ledger.parsedPaymentInfo()
+          if (payment.accountNumber.isNotBlank()) {
+            appendLine()
+            appendLine("Transfer: ${payment.bankName.ifBlank { "Rekening Kas" }} ${payment.accountNumber} a.n. ${payment.accountHolder}")
+          }
+          appendLine()
+          append("Terima kasih 🙏")
+        }
+      }
+    val intent =
+      Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, "Pengingat Iuran $monthName $year")
+        putExtra(Intent.EXTRA_TEXT, text)
+      }
+    context.startActivity(Intent.createChooser(intent, "Bagikan Pengingat ke WhatsApp"))
+  }
 }
 
 object ReportGenerator {

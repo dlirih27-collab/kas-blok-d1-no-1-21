@@ -48,8 +48,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,16 +64,25 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.BlokD1Directory
 import com.example.data.CashTransaction
 import com.example.data.MonthlyTransactionsDoc
 import com.example.data.TransactionType
-import com.example.ui.components.MonthYearSelectorBar
 import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.components.TransactionItemCard
+import com.example.ui.theme.BankingNumberStyle
+import com.example.ui.theme.Coral600
+import com.example.ui.theme.Emerald600
+import com.example.util.CurrencyFormat
 import com.example.util.ImageCompressionUtil
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -82,8 +93,7 @@ fun TransactionsTab(
   selectedMonth: Int,
   isBendahara: Boolean,
   isMutating: Boolean,
-  onYearChange: (Int) -> Unit,
-  onMonthChange: (Int) -> Unit,
+  addTxTrigger: Int = 0,
   onAddTransaction: (
     type: TransactionType,
     category: String,
@@ -111,6 +121,12 @@ fun TransactionsTab(
   var editingTx by remember { mutableStateOf<CashTransaction?>(null) }
   var previewReceiptTx by remember { mutableStateOf<CashTransaction?>(null) }
 
+  LaunchedEffect(addTxTrigger) {
+    if (addTxTrigger > 0 && isBendahara) {
+      showAddSheet = true
+    }
+  }
+
   val allTransactions = remember(monthDoc) { monthDoc.parsedTransactions() }
   val filtered =
     remember(allTransactions, filterType, searchQuery) {
@@ -124,6 +140,39 @@ fun TransactionsTab(
             tx.houseId.lowercase().contains(q) ||
             tx.residentName.lowercase().contains(q)
         matchesType && matchesQuery
+      }
+    }
+
+  val filteredIncome = remember(filtered) {
+    filtered.filter { it.parsedType != TransactionType.EXPENSE }.sumOf { it.amount }
+  }
+  val filteredExpense = remember(filtered) {
+    filtered.filter { it.parsedType == TransactionType.EXPENSE }.sumOf { it.amount }
+  }
+  val groupedByDate =
+    remember(filtered) {
+      val idLocale = Locale.forLanguageTag("id-ID")
+      val dateFmt = SimpleDateFormat("dd MMM yyyy", idLocale)
+      val todayCal = Calendar.getInstance()
+      val yesterdayCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+      val txCal = Calendar.getInstance()
+
+      filtered.groupBy { tx ->
+        if (tx.dateMillis <= 0L) {
+          "Baru Tercatat"
+        } else {
+          txCal.timeInMillis = tx.dateMillis
+          val sameYear = txCal.get(Calendar.YEAR) == todayCal.get(Calendar.YEAR)
+          val sameDay = sameYear && txCal.get(Calendar.DAY_OF_YEAR) == todayCal.get(Calendar.DAY_OF_YEAR)
+          val isYesterday =
+            txCal.get(Calendar.YEAR) == yesterdayCal.get(Calendar.YEAR) &&
+              txCal.get(Calendar.DAY_OF_YEAR) == yesterdayCal.get(Calendar.DAY_OF_YEAR)
+          when {
+            sameDay -> "Hari Ini"
+            isYesterday -> "Kemarin"
+            else -> dateFmt.format(Date(tx.dateMillis))
+          }
+        }
       }
     }
 
@@ -144,16 +193,48 @@ fun TransactionsTab(
   ) { innerPadding ->
     LazyColumn(
       modifier = Modifier.fillMaxSize().padding(innerPadding).testTag("transactions_tab"),
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 88.dp),
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+      // Ringkasan Periode & Hasil Filter
       item {
-        MonthYearSelectorBar(
-          selectedYear = selectedYear,
-          selectedMonth = selectedMonth,
-          onYearChange = onYearChange,
-          onMonthSelect = onMonthChange,
-        )
+        val monthName = BlokD1Directory.monthNamesFull[(selectedMonth - 1).coerceIn(0, 11)]
+        Surface(
+          color = MaterialTheme.colorScheme.surface,
+          shape = RoundedCornerShape(16.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column {
+              Text(
+                text = "Mutasi $monthName $selectedYear",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = "${filtered.size} transaksi ditampilkan",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+              Text(
+                text = "+${CurrencyFormat.formatCompactRupiah(filteredIncome)}",
+                style = BankingNumberStyle.copy(fontSize = 13.sp),
+                color = Emerald600,
+              )
+              Text(
+                text = "-${CurrencyFormat.formatCompactRupiah(filteredExpense)}",
+                style = BankingNumberStyle.copy(fontSize = 13.sp),
+                color = Coral600,
+              )
+            }
+          }
+        }
       }
 
       item {
@@ -232,19 +313,30 @@ fun TransactionsTab(
           }
         }
       } else {
-        items(filtered, key = { it.txId }) { tx ->
-          val canBendaharaEdit = isBendahara && tx.parsedType != TransactionType.DUES
-          TransactionItemCard(
-            tx = tx,
-            canEdit = canBendaharaEdit,
-            onClick = {
-              if (canBendaharaEdit) {
-                editingTx = tx
-              } else if (tx.hasReceipt) {
-                previewReceiptTx = tx
-              }
-            },
-          )
+        groupedByDate.forEach { (dateLabel, txsForDate) ->
+          item(key = "header_$dateLabel") {
+            Text(
+              text = dateLabel,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+            )
+          }
+          items(txsForDate, key = { it.txId }) { tx ->
+            val canBendaharaEdit = isBendahara && tx.parsedType != TransactionType.DUES
+            TransactionItemCard(
+              tx = tx,
+              canEdit = canBendaharaEdit,
+              onClick = {
+                if (canBendaharaEdit) {
+                  editingTx = tx
+                } else if (tx.hasReceipt) {
+                  previewReceiptTx = tx
+                }
+              },
+            )
+          }
         }
       }
     }

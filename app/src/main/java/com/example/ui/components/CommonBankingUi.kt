@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,6 +13,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,23 +27,34 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,10 +62,14 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,6 +82,7 @@ import com.example.ui.theme.BankingNumberStyle
 import com.example.ui.theme.Coral400
 import com.example.ui.theme.Coral600
 import com.example.ui.theme.Emerald100
+import com.example.ui.theme.Emerald400
 import com.example.ui.theme.Emerald500
 import com.example.ui.theme.Emerald600
 import com.example.ui.theme.Emerald800
@@ -71,20 +94,323 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
+fun CompactAppHeader(
+  selectedYear: Int,
+  selectedMonth: Int,
+  sessionRole: SessionRole,
+  canSwitchRole: Boolean,
+  onPrevMonth: () -> Unit,
+  onNextMonth: () -> Unit,
+  onOpenPeriodPicker: () -> Unit,
+  onSwitchRoleClick: () -> Unit,
+  onOpenSettings: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val monthShort = BlokD1Directory.monthNamesShort[(selectedMonth - 1).coerceIn(0, 11)]
+  val roleChipLabel =
+    when (sessionRole) {
+      is SessionRole.Bendahara -> "Bendahara"
+      is SessionRole.Warga -> sessionRole.houseId
+      SessionRole.Unselected -> "Warga"
+    }
+
+  Surface(
+    color = MaterialTheme.colorScheme.background,
+    tonalElevation = 0.dp,
+    modifier = modifier.fillMaxWidth().testTag("compact_app_header"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.weight(1f),
+      ) {
+        Surface(
+          color = Color.White,
+          shape = CircleShape,
+          modifier =
+            Modifier
+              .size(38.dp)
+              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+        ) {
+          Image(
+            painter = painterResource(id = R.drawable.logo_blok_d1),
+            contentDescription = "Logo Kas Blok D1",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.padding(2.dp).clip(CircleShape),
+          )
+        }
+        Column {
+          Text(
+            text = "Kas Blok D1",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Surface(
+            color =
+              if (sessionRole is SessionRole.Bendahara) Color(0xFFD97706).copy(alpha = 0.14f)
+              else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+            shape = RoundedCornerShape(50),
+            modifier =
+              Modifier
+                .clip(RoundedCornerShape(50))
+                .then(if (canSwitchRole) Modifier.clickable(onClick = onSwitchRoleClick) else Modifier)
+                .testTag("hero_role_badge"),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Default.Lock,
+                contentDescription = null,
+                tint =
+                  if (sessionRole is SessionRole.Bendahara) Color(0xFFD97706)
+                  else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(10.dp),
+              )
+              Text(
+                text = roleChipLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color =
+                  if (sessionRole is SessionRole.Bendahara) Color(0xFFD97706)
+                  else MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+          }
+        }
+      }
+
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        // Compact Period Pill < Nov 2026 >
+        Surface(
+          color = MaterialTheme.colorScheme.surface,
+          shape = RoundedCornerShape(50),
+          modifier =
+            Modifier
+              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(50)),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.height(40.dp),
+          ) {
+            Box(
+              modifier =
+                Modifier
+                  .size(width = 34.dp, height = 40.dp)
+                  .clip(RoundedCornerShape(topStart = 50.dp, bottomStart = 50.dp))
+                  .clickable(onClick = onPrevMonth)
+                  .testTag("header_prev_month_button"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                contentDescription = "Bulan sebelumnya",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+
+            Row(
+              modifier =
+                Modifier
+                  .height(40.dp)
+                  .clip(RoundedCornerShape(8.dp))
+                  .clickable(onClick = onOpenPeriodPicker)
+                  .padding(horizontal = 6.dp)
+                  .testTag("header_period_pill"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Default.CalendarMonth,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(14.dp),
+              )
+              Text(
+                text = "$monthShort $selectedYear",
+                style = BankingNumberStyle.copy(fontSize = 12.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+            }
+
+            Box(
+              modifier =
+                Modifier
+                  .size(width = 34.dp, height = 40.dp)
+                  .clip(RoundedCornerShape(topEnd = 50.dp, bottomEnd = 50.dp))
+                  .clickable(onClick = onNextMonth)
+                  .testTag("header_next_month_button"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Bulan berikutnya",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+        }
+
+        IconButton(
+          onClick = onOpenSettings,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("header_settings_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Default.Settings,
+            contentDescription = "Pengaturan & Akun",
+            tint = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun PeriodPickerBottomSheet(
+  selectedYear: Int,
+  selectedMonth: Int,
+  onSelectYear: (Int) -> Unit,
+  onSelectMonth: (Int) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  ModalBottomSheet(onDismissRequest = onDismiss) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+      Text(
+        text = "Pilih Periode Buku Kas",
+        style = MaterialTheme.typography.headlineSmall,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = "Tahun",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          (2024..2028).forEach { yr ->
+            val selected = yr == selectedYear
+            FilterChip(
+              selected = selected,
+              onClick = { onSelectYear(yr) },
+              label = {
+                Text(
+                  text = yr.toString(),
+                  style = BankingNumberStyle.copy(fontSize = 13.sp),
+                )
+              },
+              colors =
+                FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = MaterialTheme.colorScheme.primary,
+                  selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+            )
+          }
+        }
+      }
+
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = "Bulan",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val rows = BlokD1Directory.monthNamesShort.chunked(4)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          rows.forEachIndexed { rowIdx, rowMonths ->
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              rowMonths.forEachIndexed { colIdx, label ->
+                val monthNum = rowIdx * 4 + colIdx + 1
+                val selected = monthNum == selectedMonth
+                Surface(
+                  color =
+                    if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surfaceVariant,
+                  shape = RoundedCornerShape(12.dp),
+                  modifier =
+                    Modifier
+                      .weight(1f)
+                      .height(48.dp)
+                      .clip(RoundedCornerShape(12.dp))
+                      .clickable {
+                        onSelectMonth(monthNum)
+                        onDismiss()
+                      },
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    Text(
+                      text = label,
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                      color =
+                        if (selected) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      Spacer(Modifier.height(16.dp))
+    }
+  }
+}
+
+@Composable
 fun BankingHeroBalanceCard(
   balance: Long,
   monthIncome: Long,
   monthExpense: Long,
+  paidHousesCount: Int = 0,
   monthlyFee: Long = BlokD1Directory.MONTHLY_FEE_IDR,
   selectedMonth: Int,
   selectedYear: Int,
   sessionRole: SessionRole,
   canSwitchRole: Boolean = false,
+  balanceHidden: Boolean = false,
+  onToggleBalanceVisibility: () -> Unit = {},
   onShareClick: () -> Unit,
   onSwitchRoleClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val monthLabel = BlokD1Directory.monthNamesShort[selectedMonth - 1]
+  val monthLabel = BlokD1Directory.monthNamesShort[(selectedMonth - 1).coerceIn(0, 11)]
+  val netMonthly = monthIncome - monthExpense
+  val paidRatio = (paidHousesCount / 21f).coerceIn(0f, 1f)
+  val animatedRatio by
+    animateFloatAsState(
+      targetValue = paidRatio,
+      animationSpec = spring(stiffness = Spring.StiffnessLow),
+      label = "heroCollectionRing",
+    )
+
   Box(
     modifier =
       modifier
@@ -95,19 +421,19 @@ fun BankingHeroBalanceCard(
             Brush.linearGradient(
               colors = listOf(Emerald900, Emerald800, Color(0xFF0A4A43)),
               start = Offset.Zero,
-              end = Offset(900f, 700f),
+              end = Offset(950f, 750f),
             )
         )
         .drawBehind {
           drawCircle(
             color = Color.White.copy(alpha = 0.06f),
             radius = size.height * 0.65f,
-            center = Offset(size.width * 0.92f, size.height * 0.15f),
+            center = Offset(size.width * 0.92f, size.height * 0.14f),
           )
           drawCircle(
-            color = Emerald500.copy(alpha = 0.12f),
-            radius = size.height * 0.45f,
-            center = Offset(size.width * 0.12f, size.height * 0.98f),
+            color = Emerald500.copy(alpha = 0.14f),
+            radius = size.height * 0.44f,
+            center = Offset(size.width * 0.10f, size.height * 0.98f),
           )
         }
         .padding(20.dp)
@@ -118,90 +444,125 @@ fun BankingHeroBalanceCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Surface(
-            color = Color.White,
-            shape = CircleShape,
-            modifier = Modifier.size(44.dp).border(1.5.dp, Color.White.copy(alpha = 0.6f), CircleShape),
-          ) {
-            Image(
-              painter = painterResource(id = R.drawable.logo_blok_d1),
-              contentDescription = "Logo Resmi Blok D1",
-              contentScale = ContentScale.Crop,
-              modifier = Modifier.padding(2.dp).clip(CircleShape),
-            )
-          }
-          Column {
-            Text(
-              text = "KAS WARGA BLOK D1",
-              style = MaterialTheme.typography.labelMedium,
-              color = Emerald100.copy(alpha = 0.85f),
-              letterSpacing = 0.8.sp,
-            )
-            Text(
-              text = "No. 1–21 · Iuran ${CurrencyFormat.formatCompactRupiah(monthlyFee)}/bln",
-              style = MaterialTheme.typography.bodyMedium,
-              color = Color.White.copy(alpha = 0.72f),
-              fontSize = 11.sp,
-            )
-          }
-        }
-
-        // Role badge
-        val (roleIcon, roleText, badgeBg) =
-          when (sessionRole) {
-            is SessionRole.Bendahara ->
-              Triple(Icons.Default.Lock, "Bendahara", Color(0xFFD97706))
-            is SessionRole.Warga ->
-              Triple(Icons.Default.Lock, "${sessionRole.houseId} · Terverifikasi", Color.White.copy(alpha = 0.18f))
-            SessionRole.Unselected ->
-              Triple(Icons.Default.Visibility, "Lihat Saja", Color.White.copy(alpha = 0.18f))
-          }
-
-        Surface(
-          color = badgeBg,
-          shape = RoundedCornerShape(50),
-          modifier =
-            Modifier
-              .then(if (canSwitchRole) Modifier.clickable(onClick = onSwitchRoleClick) else Modifier)
-              .testTag("hero_role_badge"),
-        ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
           Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            Icon(
-              imageVector = roleIcon,
-              contentDescription = null,
-              tint = Color.White,
-              modifier = Modifier.size(13.dp),
-            )
             Text(
-              text = roleText,
+              text = "Saldo Kas Blok D1 ($selectedYear)",
+              style = MaterialTheme.typography.bodyMedium,
+              color = Emerald100.copy(alpha = 0.85f),
+            )
+            Box(
+              modifier =
+                Modifier
+                  .size(28.dp)
+                  .clip(CircleShape)
+                  .background(Color.White.copy(alpha = 0.12f))
+                  .clickable(onClick = onToggleBalanceVisibility)
+                  .testTag("toggle_balance_visibility_button"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector =
+                  if (balanceHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                contentDescription =
+                  if (balanceHidden) "Tampilkan nominal saldo" else "Sembunyikan nominal saldo",
+                tint = Color.White,
+                modifier = Modifier.size(15.dp),
+              )
+            }
+          }
+
+          Text(
+            text = if (balanceHidden) "Rp ••••••••" else CurrencyFormat.formatRupiah(balance),
+            style = BankingNumberStyle.copy(fontSize = 30.sp, lineHeight = 36.sp),
+            color = Color.White,
+            modifier = Modifier.testTag("hero_balance_text"),
+          )
+
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Surface(
+              color =
+                if (netMonthly >= 0L) Emerald500.copy(alpha = 0.24f)
+                else Coral400.copy(alpha = 0.24f),
+              shape = RoundedCornerShape(50),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Icon(
+                  imageVector =
+                    if (netMonthly >= 0L) Icons.AutoMirrored.Filled.TrendingUp
+                    else Icons.AutoMirrored.Filled.TrendingDown,
+                  contentDescription = null,
+                  tint = if (netMonthly >= 0L) Emerald400 else Color(0xFFFCA5A5),
+                  modifier = Modifier.size(13.dp),
+                )
+                val netStr =
+                  when {
+                    balanceHidden -> "•••"
+                    netMonthly > 0L -> "+${CurrencyFormat.formatCompactRupiah(netMonthly)} $monthLabel"
+                    netMonthly < 0L -> "${CurrencyFormat.formatCompactRupiah(netMonthly)} $monthLabel"
+                    else -> "Impas $monthLabel"
+                  }
+                Text(
+                  text = netStr,
+                  style = BankingNumberStyle.copy(fontSize = 11.sp),
+                  color = Color.White,
+                )
+              }
+            }
+            Text(
+              text = "${CurrencyFormat.formatCompactRupiah(monthlyFee)}/bln",
               style = MaterialTheme.typography.labelMedium,
-              color = Color.White,
-              fontWeight = FontWeight.SemiBold,
+              color = Color.White.copy(alpha = 0.72f),
             )
           }
         }
-      }
 
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-          text = "Saldo Kas Tersedia ($selectedYear)",
-          style = MaterialTheme.typography.bodyMedium,
-          color = Emerald100.copy(alpha = 0.82f),
-        )
-        Text(
-          text = CurrencyFormat.formatRupiah(balance),
-          style = BankingNumberStyle.copy(fontSize = 31.sp, lineHeight = 36.sp),
-          color = Color.White,
-          modifier = Modifier.testTag("hero_balance_text"),
-        )
+        // Circular Collection Ring (18/21 Lunas)
+        Box(
+          modifier = Modifier.size(72.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Canvas(modifier = Modifier.size(72.dp)) {
+            val strokeW = 6.dp.toPx()
+            drawArc(
+              color = Color.White.copy(alpha = 0.16f),
+              startAngle = 0f,
+              sweepAngle = 360f,
+              useCenter = false,
+              style = Stroke(width = strokeW),
+            )
+            drawArc(
+              color = Emerald400,
+              startAngle = -90f,
+              sweepAngle = (animatedRatio * 360f).coerceAtLeast(if (paidHousesCount > 0) 6f else 0f),
+              useCenter = false,
+              style = Stroke(width = strokeW, cap = StrokeCap.Round),
+            )
+          }
+          Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+              text = "$paidHousesCount/21",
+              style = BankingNumberStyle.copy(fontSize = 14.sp),
+              color = Color.White,
+            )
+            Text(
+              text = "Lunas",
+              style = MaterialTheme.typography.labelSmall,
+              fontSize = 9.sp,
+              color = Emerald100.copy(alpha = 0.85f),
+            )
+          }
+        }
       }
 
       Row(
@@ -210,13 +571,13 @@ fun BankingHeroBalanceCard(
       ) {
         HeroMetricPill(
           label = "Masuk ($monthLabel)",
-          amount = monthIncome,
+          amountText = if (balanceHidden) "Rp •••••" else CurrencyFormat.formatRupiah(monthIncome),
           isPositive = true,
           modifier = Modifier.weight(1f),
         )
         HeroMetricPill(
           label = "Keluar ($monthLabel)",
-          amount = monthExpense,
+          amountText = if (balanceHidden) "Rp •••••" else CurrencyFormat.formatRupiah(monthExpense),
           isPositive = false,
           modifier = Modifier.weight(1f),
         )
@@ -250,7 +611,7 @@ fun BankingHeroBalanceCard(
             )
             Spacer(Modifier.width(6.dp))
             Text(
-              text = "Bagikan Laporan",
+              text = "Bagikan Rekap",
               style = MaterialTheme.typography.labelLarge,
               color = Color.White,
               maxLines = 1,
@@ -278,7 +639,7 @@ fun BankingHeroBalanceCard(
             ) {
               Icon(
                 imageVector = Icons.Default.SwapHoriz,
-                contentDescription = "Ganti Akses",
+                contentDescription = "Ganti Mode",
                 tint = Color.White,
                 modifier = Modifier.size(16.dp),
               )
@@ -298,10 +659,67 @@ fun BankingHeroBalanceCard(
   }
 }
 
+data class QuickActionItem(
+  val label: String,
+  val icon: ImageVector,
+  val containerColor: Color,
+  val contentColor: Color,
+  val testTag: String,
+  val onClick: () -> Unit,
+)
+
+@Composable
+fun QuickActionsRow(
+  actions: List<QuickActionItem>,
+  modifier: Modifier = Modifier,
+) {
+  Row(
+    modifier = modifier.fillMaxWidth().padding(vertical = 2.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    actions.forEach { action ->
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier =
+          Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = action.onClick)
+            .padding(vertical = 6.dp)
+            .testTag(action.testTag),
+      ) {
+        Surface(
+          color = action.containerColor,
+          shape = CircleShape,
+          modifier = Modifier.size(50.dp),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = action.icon,
+              contentDescription = action.label,
+              tint = action.contentColor,
+              modifier = Modifier.size(23.dp),
+            )
+          }
+        }
+        Text(
+          text = action.label,
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onBackground,
+          textAlign = TextAlign.Center,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+}
+
 @Composable
 private fun HeroMetricPill(
   label: String,
-  amount: Long,
+  amountText: String,
   isPositive: Boolean,
   modifier: Modifier = Modifier,
 ) {
@@ -335,7 +753,7 @@ private fun HeroMetricPill(
           maxLines = 1,
         )
         Text(
-          text = CurrencyFormat.formatRupiah(amount),
+          text = amountText,
           style = BankingNumberStyle.copy(fontSize = 13.sp),
           color = Color.White,
           maxLines = 1,
@@ -440,7 +858,6 @@ fun TransactionItemCard(
     modifier =
       modifier
         .fillMaxWidth()
-        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
         .clip(RoundedCornerShape(16.dp))
         .clickable(enabled = canEdit || tx.hasReceipt, onClick = onClick),
   ) {

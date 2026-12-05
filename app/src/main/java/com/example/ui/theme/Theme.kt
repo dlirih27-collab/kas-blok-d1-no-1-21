@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -9,6 +10,34 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+
+enum class ThemeMode(val label: String) {
+  SYSTEM("Sistem"),
+  LIGHT("Terang"),
+  DARK("Gelap");
+
+  companion object {
+    fun fromRaw(raw: String?): ThemeMode =
+      entries.firstOrNull { it.name == raw } ?: SYSTEM
+  }
+}
+
+object ThemePreferences {
+  private const val PREFS_NAME = "kas_blok_d1_theme_prefs"
+  private const val KEY_THEME_MODE = "theme_mode"
+
+  fun load(context: Context): ThemeMode {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return ThemeMode.fromRaw(prefs.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name))
+  }
+
+  fun save(context: Context, mode: ThemeMode) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      .edit()
+      .putString(KEY_THEME_MODE, mode.name)
+      .apply()
+  }
+}
 
 private val DarkColorScheme =
   darkColorScheme(
@@ -55,7 +84,7 @@ private val LightColorScheme =
     surfaceVariant = Color(0xFFEAF1EE),
     onSurfaceVariant = Slate600,
     outline = Slate200,
-    outlineVariant = Color(0xFFEEF2F1),
+    outlineVariant = Color(0xFFE7EFEC),
   )
 
 private val BankingShapes =
@@ -68,7 +97,13 @@ private val BankingShapes =
 
 @Composable
 fun KasBlokD1Theme(
-  darkTheme: Boolean = isSystemInDarkTheme(),
+  themeMode: ThemeMode = ThemeMode.SYSTEM,
+  darkTheme: Boolean =
+    when (themeMode) {
+      ThemeMode.SYSTEM -> isSystemInDarkTheme()
+      ThemeMode.LIGHT -> false
+      ThemeMode.DARK -> true
+    },
   content: @Composable () -> Unit,
 ) {
   val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme

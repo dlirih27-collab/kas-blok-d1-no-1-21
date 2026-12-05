@@ -283,3 +283,153 @@ fun DuesAnnualMatrixCard(
     }
   }
 }
+
+@Composable
+fun DuesBlockGridCard(
+  residents: List<Pair<String, String>>,
+  yearSummary: YearlyLedgerSummary,
+  selectedYear: Int,
+  selectedMonth: Int,
+  myHouseId: String?,
+  isBendahara: Boolean,
+  isMutating: Boolean,
+  onHouseClick: (houseId: String, residentName: String) -> Unit,
+  onTogglePaid: (houseId: String, residentName: String, markPaid: Boolean) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val monthName = BlokD1Directory.monthNamesFull[(selectedMonth - 1).coerceIn(0, 11)]
+  val rows = residents.chunked(3)
+
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    shape = RoundedCornerShape(18.dp),
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+        .testTag("dues_block_grid"),
+  ) {
+    Column(
+      modifier = Modifier.padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "Denah 21 Rumah ($monthName $selectedYear)",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text =
+              if (isBendahara) "Ketuk rumah untuk detail, atau ketuk ikon centang untuk tandai lunas."
+              else "Hijau = Lunas, Kuning = Belum bayar. Ketuk rumah untuk rekap 1 tahun.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        rows.forEach { rowHouses ->
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            rowHouses.forEach { (houseId, name) ->
+              val isPaid = yearSummary.isHousePaid(houseId, selectedMonth)
+              val paidCount = yearSummary.paidMonthsForHouse(houseId).size
+              val isMine = houseId == myHouseId
+              val tileBg =
+                if (isPaid) Emerald100.copy(alpha = 0.7f)
+                else Color(0xFFFEF3C7).copy(alpha = 0.85f)
+              val tileFg = if (isPaid) Emerald900 else Color(0xFF92400E)
+
+              Surface(
+                color = tileBg,
+                shape = RoundedCornerShape(14.dp),
+                modifier =
+                  Modifier
+                    .weight(1f)
+                    .border(
+                      width = if (isMine) 2.dp else 1.dp,
+                      color = if (isMine) Emerald600 else tileFg.copy(alpha = 0.18f),
+                      shape = RoundedCornerShape(14.dp),
+                    )
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onHouseClick(houseId, name) }
+                    .testTag("grid_house_$houseId"),
+              ) {
+                Column(
+                  modifier = Modifier.padding(10.dp),
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Text(
+                      text = houseId,
+                      style = BankingNumberStyle.copy(fontSize = 12.sp),
+                      color = tileFg,
+                    )
+                    Box(
+                      modifier =
+                        Modifier
+                          .size(24.dp)
+                          .clip(RoundedCornerShape(8.dp))
+                          .background(if (isPaid) Emerald600 else Color.White.copy(alpha = 0.7f))
+                          .then(
+                            if (isBendahara && !isMutating) {
+                              Modifier.clickable { onTogglePaid(houseId, name, !isPaid) }
+                            } else {
+                              Modifier
+                            }
+                          ),
+                      contentAlignment = Alignment.Center,
+                    ) {
+                      if (isPaid) {
+                        Icon(
+                          imageVector = Icons.Default.Check,
+                          contentDescription = "Lunas",
+                          tint = Color.White,
+                          modifier = Modifier.size(14.dp),
+                        )
+                      } else {
+                        Text(
+                          text = "–",
+                          style = MaterialTheme.typography.labelMedium,
+                          color = tileFg,
+                        )
+                      }
+                    }
+                  }
+                  Text(
+                    text = name,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = tileFg,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = if (isMine) "Rumah Saya · $paidCount/12" else "$paidCount/12 bln",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tileFg.copy(alpha = 0.8f),
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

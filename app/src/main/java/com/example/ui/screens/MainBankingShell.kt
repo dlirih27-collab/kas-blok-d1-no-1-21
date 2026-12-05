@@ -60,7 +60,10 @@ import com.example.data.MonthlyTransactionsDoc
 import com.example.data.SessionRole
 import com.example.data.UiState
 import com.example.data.YearlyLedgerSummary
+import com.example.ui.components.CompactAppHeader
+import com.example.ui.components.PeriodPickerBottomSheet
 import com.example.ui.components.SpreadsheetMigrationDialog
+import com.example.ui.theme.ThemeMode
 import com.example.util.ReportGenerator
 import com.example.viewmodel.TreasuryViewModel
 import kotlinx.coroutines.launch
@@ -88,6 +91,8 @@ private val navItems =
 @Composable
 fun MainBankingShell(
   viewModel: TreasuryViewModel,
+  themeMode: ThemeMode = ThemeMode.SYSTEM,
+  onThemeModeChange: (ThemeMode) -> Unit = {},
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -247,6 +252,10 @@ fun MainBankingShell(
   }
 
   var activeTab by remember { mutableIntStateOf(0) }
+  var reportsSubTab by remember { mutableIntStateOf(0) }
+  var addTxTrigger by remember { mutableIntStateOf(0) }
+  var showPeriodPicker by remember { mutableStateOf(false) }
+  var balanceHidden by remember { mutableStateOf(false) }
   var updateBannerDismissed by remember { mutableStateOf(false) }
   var showSpreadsheetMigrationDialog by remember { mutableStateOf(false) }
   BackHandler(enabled = activeTab != 0) { activeTab = 0 }
@@ -326,12 +335,42 @@ fun MainBankingShell(
     }
   }
 
+  val stepMonth: (Int) -> Unit = { delta ->
+    var nextMonth = selectedMonth + delta
+    var nextYear = selectedYear
+    if (nextMonth < 1) {
+      nextMonth = 12
+      nextYear = (selectedYear - 1).coerceAtLeast(2024)
+    } else if (nextMonth > 12) {
+      nextMonth = 1
+      nextYear = (selectedYear + 1).coerceAtMost(2030)
+    }
+    if (nextYear != selectedYear) viewModel.selectYear(nextYear)
+    viewModel.selectMonth(nextMonth)
+  }
+
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val useRail = maxWidth >= 700.dp
 
     Scaffold(
       snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
       contentWindowInsets = WindowInsets.safeDrawing,
+      topBar = {
+        CompactAppHeader(
+          selectedYear = selectedYear,
+          selectedMonth = selectedMonth,
+          sessionRole = sessionRole,
+          canSwitchRole = isTreasurer,
+          onPrevMonth = { stepMonth(-1) },
+          onNextMonth = { stepMonth(1) },
+          onOpenPeriodPicker = { showPeriodPicker = true },
+          onSwitchRoleClick = { viewModel.switchRoleOrHouse(ledgerConfig) },
+          onOpenSettings = {
+            reportsSubTab = 1
+            activeTab = 3
+          },
+        )
+      },
       bottomBar = {
         if (!useRail) {
           NavigationBar(windowInsets = WindowInsets.navigationBars) {
@@ -394,12 +433,21 @@ fun MainBankingShell(
                   sessionRole = sessionRole,
                   canSwitchRole = isTreasurer,
                   isMutating = isMutating,
-                  onYearChange = viewModel::selectYear,
+                  balanceHidden = balanceHidden,
+                  onToggleBalanceVisibility = { balanceHidden = !balanceHidden },
                   onMonthChange = viewModel::selectMonth,
                   onShareClick = shareText,
                   onSwitchRoleClick = { viewModel.switchRoleOrHouse(ledgerConfig) },
                   onNavigateToDues = { activeTab = 1 },
                   onNavigateToTransactions = { activeTab = 2 },
+                  onQuickAddTransaction = {
+                    activeTab = 2
+                    addTxTrigger++
+                  },
+                  onOpenSettings = {
+                    reportsSubTab = 1
+                    activeTab = 3
+                  },
                   onTransactionClick = { activeTab = 2 },
                   onSavePaymentInfo = viewModel::updatePaymentInfo,
                   onSaveAnnouncement = viewModel::saveAnnouncement,
@@ -453,8 +501,7 @@ fun MainBankingShell(
                   selectedMonth = selectedMonth,
                   isBendahara = isBendahara,
                   isMutating = isMutating,
-                  onYearChange = viewModel::selectYear,
-                  onMonthChange = viewModel::selectMonth,
+                  addTxTrigger = addTxTrigger,
                   onAddTransaction = viewModel::addCashTransaction,
                   onUpdateTransaction = viewModel::updateCashTransaction,
                   onDeleteTransaction = viewModel::deleteCashTransaction,
@@ -498,6 +545,11 @@ fun MainBankingShell(
                   isCheckingUpdate = isCheckingUpdate,
                   updateCheckStatus = updateCheckStatus,
                   onCheckUpdateClick = { viewModel.checkAppUpdateNow(ledgerConfig) },
+                  activeSubTab = reportsSubTab,
+                  onSubTabChange = { reportsSubTab = it },
+                  themeMode = themeMode,
+                  onThemeModeChange = onThemeModeChange,
+                  onMonthSelect = viewModel::selectMonth,
                   onDeleteAccount = { onDone ->
                     viewModel.deleteMyAccount { res ->
                       if (res.isSuccess) {
@@ -512,6 +564,16 @@ fun MainBankingShell(
         }
       }
     }
+  }
+
+  if (showPeriodPicker) {
+    PeriodPickerBottomSheet(
+      selectedYear = selectedYear,
+      selectedMonth = selectedMonth,
+      onSelectYear = viewModel::selectYear,
+      onSelectMonth = viewModel::selectMonth,
+      onDismiss = { showPeriodPicker = false },
+    )
   }
 
   if (showSpreadsheetMigrationDialog && isBendahara) {

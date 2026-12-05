@@ -80,7 +80,7 @@ import com.example.data.PhoneFormat
 import com.example.data.SessionRole
 import com.example.data.YearlyLedgerSummary
 import com.example.ui.components.DuesAnnualMatrixCard
-import com.example.ui.components.MonthYearSelectorBar
+import com.example.ui.components.DuesBlockGridCard
 import com.example.ui.theme.Amber100
 import com.example.ui.theme.Amber600
 import com.example.ui.theme.BankingNumberStyle
@@ -202,33 +202,32 @@ fun DuesTab(
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    // View mode toggle (Daftar vs Denah 21 Rumah vs Matriks 12 Bulan)
     item {
-      MonthYearSelectorBar(
-        selectedYear = selectedYear,
-        selectedMonth = selectedMonth,
-        onYearChange = onYearChange,
-        onMonthSelect = onMonthChange,
-      )
-    }
-
-    // View mode toggle (Daftar vs Matriks 12 Bulan)
-    item {
-      Row(
+      FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         FilterChip(
           selected = viewMode == "LIST",
           onClick = { viewMode = "LIST" },
           leadingIcon = { Icon(Icons.AutoMirrored.Filled.ViewList, contentDescription = null, modifier = Modifier.size(16.dp)) },
-          label = { Text("Daftar Bulanan") },
+          label = { Text("Daftar") },
           modifier = Modifier.testTag("view_mode_list_chip"),
+        )
+        FilterChip(
+          selected = viewMode == "GRID",
+          onClick = { viewMode = "GRID" },
+          leadingIcon = { Icon(Icons.Default.GridView, contentDescription = null, modifier = Modifier.size(16.dp)) },
+          label = { Text("Denah 21 Rumah") },
+          modifier = Modifier.testTag("view_mode_grid_chip"),
         )
         FilterChip(
           selected = viewMode == "MATRIX",
           onClick = { viewMode = "MATRIX" },
-          leadingIcon = { Icon(Icons.Default.GridView, contentDescription = null, modifier = Modifier.size(16.dp)) },
-          label = { Text("Matriks 12 Bulan") },
+          leadingIcon = { Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp)) },
+          label = { Text("Matriks 12 Bln") },
           modifier = Modifier.testTag("view_mode_matrix_chip"),
         )
       }
@@ -246,6 +245,20 @@ fun DuesTab(
           onHouseClick = { hId, _ -> detailHouseId = hId },
         )
       }
+    } else if (viewMode == "GRID") {
+      item {
+        DuesBlockGridCard(
+          residents = orderedResidents,
+          yearSummary = yearSummary,
+          selectedYear = selectedYear,
+          selectedMonth = selectedMonth,
+          myHouseId = myWargaHouseId,
+          isBendahara = isBendahara,
+          isMutating = isMutating,
+          onHouseClick = { hId, _ -> detailHouseId = hId },
+          onTogglePaid = onTogglePaid,
+        )
+      }
     } else {
       item {
         Card(
@@ -253,28 +266,51 @@ fun DuesTab(
           shape = RoundedCornerShape(18.dp),
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Row(
+          Column(
             modifier = Modifier.padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                  text = "Iuran $monthNameFull $selectedYear",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Text(
+                  text = "$paidCount dari 21 rumah sudah lunas",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                )
+              }
               Text(
-                text = "Iuran $monthNameFull $selectedYear",
-                style = MaterialTheme.typography.titleMedium,
+                text = CurrencyFormat.formatRupiah(totalCollected),
+                style = BankingNumberStyle.copy(fontSize = 18.sp),
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
               )
-              Text(
-                text = "$paidCount dari 21 rumah sudah lunas",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-              )
             }
-            Text(
-              text = CurrencyFormat.formatRupiah(totalCollected),
-              style = BankingNumberStyle.copy(fontSize = 18.sp),
-              color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
+            if (isBendahara && paidCount < 21) {
+              OutlinedButton(
+                onClick = {
+                  ContactLauncher.shareUnpaidSummaryToWhatsApp(
+                    context = context,
+                    ledger = ledgerConfig,
+                    summary = yearSummary,
+                    month = selectedMonth,
+                  )
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(44.dp).testTag("share_unpaid_wa_button"),
+              ) {
+                Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Kirim Pengingat WA (${21 - paidCount} Belum Lunas)")
+              }
+            }
           }
         }
       }

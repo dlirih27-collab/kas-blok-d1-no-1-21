@@ -7,6 +7,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -17,6 +21,8 @@ import com.example.data.TreasuryRepository
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.MainBankingShell
 import com.example.ui.theme.KasBlokD1Theme
+import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.ThemePreferences
 import com.example.viewmodel.TreasuryViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -28,15 +34,26 @@ class MainActivity : ComponentActivity() {
     com.example.util.DuesReminderScheduler.rescheduleIfEnabled(this)
     enableEdgeToEdge()
     setContent {
-      KasBlokD1Theme {
-        KasBlokD1App()
+      val context = LocalContext.current
+      var themeMode by remember { mutableStateOf(ThemePreferences.load(context)) }
+      KasBlokD1Theme(themeMode = themeMode) {
+        KasBlokD1App(
+          themeMode = themeMode,
+          onThemeModeChange = { next ->
+            themeMode = next
+            ThemePreferences.save(context, next)
+          },
+        )
       }
     }
   }
 }
 
 @Composable
-fun KasBlokD1App() {
+fun KasBlokD1App(
+  themeMode: ThemeMode = ThemeMode.SYSTEM,
+  onThemeModeChange: (ThemeMode) -> Unit = {},
+) {
   val auth = Firebase.auth
   val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
   val user = currentUser
@@ -69,7 +86,11 @@ fun KasBlokD1App() {
               }
             },
         )
-      MainBankingShell(viewModel = viewModel)
+      MainBankingShell(
+        viewModel = viewModel,
+        themeMode = themeMode,
+        onThemeModeChange = onThemeModeChange,
+      )
     }
   }
 }
