@@ -12,14 +12,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -60,6 +58,7 @@ import com.example.ui.theme.ChartGold
 import com.example.ui.theme.ChartIndigo
 import com.example.ui.theme.ChartSky
 import com.example.ui.theme.ChartTeal
+import com.example.ui.theme.JagoGold
 import com.example.util.CurrencyFormat
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -67,7 +66,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 
 /**
- * Interactive Banking Grouped Bar Chart (Grafik Batang) for Monthly Cashflow (Jan - Dec).
+ * Bank Jago-inspired Grouped Bar Chart for Monthly Cashflow (Jan - Dec).
  */
 @Composable
 fun MonthlyCashflowBarChart(
@@ -90,7 +89,7 @@ fun MonthlyCashflowBarChart(
 
   var inspectedMonth by remember(selectedMonth) { mutableIntStateOf(selectedMonth) }
   val gridColor = MaterialTheme.colorScheme.outlineVariant
-  val highlightBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+  val highlightBg = JagoGold.copy(alpha = 0.14f)
 
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -114,14 +113,20 @@ fun MonthlyCashflowBarChart(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Icon(
-            imageVector = Icons.Default.BarChart,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp),
-          )
+          Surface(
+            color = JagoGold.copy(alpha = 0.16f),
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.size(28.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Default.BarChart,
+              contentDescription = null,
+              tint = JagoGold,
+              modifier = Modifier.padding(5.dp),
+            )
+          }
           Text(
-            text = "Grafik Batang Arus Kas",
+            text = "Arus Kas Kantong (12 Bln)",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
           )
@@ -133,25 +138,36 @@ fun MonthlyCashflowBarChart(
         }
       }
 
-      // Inspected month pill
+      // Inspected month Bank Jago floating detail banner
       val mIdx = (inspectedMonth - 1).coerceIn(0, 11)
       val mIncome = incomes[mIdx]
       val mExpense = expenses[mIdx]
+      val mNet = mIncome - mExpense
       Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(),
       ) {
         Row(
-          modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text(
-            text = BlokD1Directory.monthNamesFull[mIdx],
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
+          Column {
+            Text(
+              text = BlokD1Directory.monthNamesFull[mIdx],
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+              text =
+                if (mNet >= 0L) "Surplus +${CurrencyFormat.formatCompactRupiah(mNet)}"
+                else "Defisit ${CurrencyFormat.formatCompactRupiah(mNet)}",
+              style = MaterialTheme.typography.labelSmall,
+              color = if (mNet >= 0L) ChartEmerald else ChartCoral,
+            )
+          }
           Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
               text = "+${CurrencyFormat.formatCompactRupiah(mIncome)}",
@@ -187,7 +203,6 @@ fun MonthlyCashflowBarChart(
             val slotW = size.width / 12f
             val chartH = size.height - 8.dp.toPx()
 
-            // Horizontal dashed-like reference lines
             for (i in 0..3) {
               val y = chartH * (i / 3f) + 4.dp.toPx()
               drawLine(
@@ -205,7 +220,7 @@ fun MonthlyCashflowBarChart(
                   color = highlightBg,
                   topLeft = Offset(slotLeft + 2.dp.toPx(), 0f),
                   size = Size(slotW - 4.dp.toPx(), size.height),
-                  cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                  cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
                 )
               }
 
@@ -223,14 +238,14 @@ fun MonthlyCashflowBarChart(
                 color = if (incomes[i] > 0) ChartEmerald else ChartEmerald.copy(alpha = 0.18f),
                 topLeft = Offset(centerX - barW - gap / 2f, chartH - inHeight + 4.dp.toPx()),
                 size = Size(barW, inHeight),
-                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
               )
 
               drawRoundRect(
                 color = if (expenses[i] > 0) ChartCoral else ChartCoral.copy(alpha = 0.18f),
                 topLeft = Offset(centerX + gap / 2f, chartH - exHeight + 4.dp.toPx()),
                 size = Size(barW, exHeight),
-                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
               )
             }
           }
@@ -256,7 +271,7 @@ fun MonthlyCashflowBarChart(
                   fontSize = 10.sp,
                   fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                   color =
-                    if (active) MaterialTheme.colorScheme.primary
+                    if (active) JagoGold
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
@@ -275,7 +290,7 @@ data class DonutSlice(
 )
 
 /**
- * Interactive Banking Donut Chart (Grafik Bulat) showing Expense & Fund Distribution.
+ * Bank Jago Pocket-style Donut Chart showing Expense & Fund Distribution.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -288,7 +303,7 @@ fun TreasuryDonutChartCard(
   var showExpenseBreakdown by remember { mutableStateOf(true) }
 
   val palette = remember {
-    listOf(ChartEmerald, ChartTeal, ChartGold, ChartSky, ChartIndigo, ChartCoral)
+    listOf(ChartGold, ChartIndigo, ChartEmerald, ChartSky, ChartTeal, ChartCoral)
   }
 
   val slices =
@@ -305,7 +320,7 @@ fun TreasuryDonutChartCard(
       } else {
         buildList {
           if (totalDuesIncome > 0L) add(DonutSlice("Iuran Wajib", totalDuesIncome, ChartEmerald))
-          if (totalOtherIncome > 0L) add(DonutSlice("Pemasukan Lain", totalOtherIncome, ChartSky))
+          if (totalOtherIncome > 0L) add(DonutSlice("Pemasukan Lain", totalOtherIncome, ChartGold))
           val totalExp = categoryExpenses.values.sum()
           if (totalExp > 0L) add(DonutSlice("Total Pengeluaran", totalExp, ChartCoral))
         }
@@ -346,20 +361,25 @@ fun TreasuryDonutChartCard(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Icon(
-            imageVector = Icons.Default.DonutLarge,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp),
-          )
+          Surface(
+            color = ChartIndigo.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.size(28.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Default.DonutLarge,
+              contentDescription = null,
+              tint = ChartIndigo,
+              modifier = Modifier.padding(5.dp),
+            )
+          }
           Text(
-            text = "Grafik Bulat Komposisi",
+            text = "Komposisi Kantong",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
           )
         }
 
-        // Toggle Expense vs Cash Composition
         Row(
           modifier =
             Modifier
@@ -505,7 +525,7 @@ fun TreasuryDonutChartCard(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
                     .background(
-                      if (isSelected) slice.color.copy(alpha = 0.12f) else Color.Transparent
+                      if (isSelected) slice.color.copy(alpha = 0.14f) else Color.Transparent
                     )
                     .clickable { selectedSliceIndex = if (isSelected) -1 else idx }
                     .padding(horizontal = 6.dp, vertical = 4.dp),

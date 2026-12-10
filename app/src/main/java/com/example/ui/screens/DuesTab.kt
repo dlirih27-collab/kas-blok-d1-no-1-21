@@ -1,15 +1,18 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Search
@@ -76,24 +80,41 @@ import androidx.compose.ui.unit.sp
 import com.example.data.BlokD1Directory
 import com.example.data.HouseTenantRecord
 import com.example.data.LedgerConfig
+import com.example.data.MonthlyTransactionsDoc
 import com.example.data.PhoneFormat
 import com.example.data.SessionRole
 import com.example.data.YearlyLedgerSummary
 import com.example.ui.components.DuesAnnualMatrixCard
 import com.example.ui.components.DuesBlockGridCard
-import com.example.ui.theme.Amber100
-import com.example.ui.theme.Amber600
 import com.example.ui.theme.BankingNumberStyle
 import com.example.ui.theme.Emerald100
 import com.example.ui.theme.Emerald600
 import com.example.ui.theme.Emerald900
+import com.example.ui.theme.JagoGold
+import com.example.ui.theme.JagoGoldDark
+import com.example.ui.theme.JagoGoldSoft
+import com.example.ui.theme.JagoPurple
+import com.example.ui.theme.JagoPurpleSoft
 import com.example.util.ContactLauncher
 import com.example.util.CurrencyFormat
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 private data class PastTenantEditTarget(
   val houseId: String,
   val existing: HouseTenantRecord? = null,
+)
+
+private data class MemberActivityEvent(
+  val id: String,
+  val houseId: String,
+  val actorName: String,
+  val description: String,
+  val badgeText: String,
+  val isPayment: Boolean,
+  val timestampMillis: Long,
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -140,6 +161,7 @@ fun DuesTab(
   onDeleteTenantHistoryRecord: (recordId: String) -> Unit,
   onUpdateSelfHousePhone: (houseId: String, newPhone: String, onDone: (Result<Unit>) -> Unit) -> Unit,
   onSyncDefaultDirectory: () -> Unit = {},
+  monthDoc: MonthlyTransactionsDoc = MonthlyTransactionsDoc(),
 ) {
   val context = LocalContext.current
   val isBendahara = sessionRole is SessionRole.Bendahara
@@ -202,7 +224,7 @@ fun DuesTab(
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    // View mode toggle (Daftar vs Denah 21 Rumah vs Matriks 12 Bulan)
+    // View mode toggle (Daftar vs Denah 21 Rumah vs Matriks 12 Bln vs Aktivitas)
     item {
       FlowRow(
         modifier = Modifier.fillMaxWidth(),
@@ -220,7 +242,7 @@ fun DuesTab(
           selected = viewMode == "GRID",
           onClick = { viewMode = "GRID" },
           leadingIcon = { Icon(Icons.Default.GridView, contentDescription = null, modifier = Modifier.size(16.dp)) },
-          label = { Text("Denah 21 Rumah") },
+          label = { Text("Denah 21") },
           modifier = Modifier.testTag("view_mode_grid_chip"),
         )
         FilterChip(
@@ -229,6 +251,13 @@ fun DuesTab(
           leadingIcon = { Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp)) },
           label = { Text("Matriks 12 Bln") },
           modifier = Modifier.testTag("view_mode_matrix_chip"),
+        )
+        FilterChip(
+          selected = viewMode == "ACTIVITY",
+          onClick = { viewMode = "ACTIVITY" },
+          leadingIcon = { Icon(Icons.Default.Notifications, contentDescription = null, modifier = Modifier.size(16.dp)) },
+          label = { Text("Aktivitas") },
+          modifier = Modifier.testTag("view_mode_activity_chip"),
         )
       }
     }
@@ -259,12 +288,155 @@ fun DuesTab(
           onTogglePaid = onTogglePaid,
         )
       }
+    } else if (viewMode == "ACTIVITY") {
+      item {
+        val idLocale = Locale.forLanguageTag("id-ID")
+        val dateFmt = SimpleDateFormat("dd MMM yyyy, HH:mm", idLocale)
+        val memberActivities =
+          remember(monthDoc, tenantHistory, monthNameFull, selectedYear) {
+            val duesEvents =
+              monthDoc.parsedTransactions()
+                .filter { it.houseId.isNotBlank() }
+                .map { tx ->
+                  MemberActivityEvent(
+                    id = "tx_${tx.txId}",
+                    houseId = tx.houseId,
+                    actorName = tx.residentName.ifBlank { tx.houseId },
+                    description = "Melunasi iuran $monthNameFull $selectedYear",
+                    badgeText = "+${CurrencyFormat.formatCompactRupiah(tx.amount)}",
+                    isPayment = true,
+                    timestampMillis = tx.dateMillis,
+                  )
+                }
+            val tenantEvents =
+              tenantHistory.map { rec ->
+                val periodNote = rec.periodLabel.ifBlank { "Riwayat penghuni" }
+                MemberActivityEvent(
+                  id = "ten_${rec.effectiveId}",
+                  houseId = rec.houseId,
+                  actorName = rec.residentName,
+                  description = "Arsip pengontrak · $periodNote",
+                  badgeText = "Riwayat",
+                  isPayment = false,
+                  timestampMillis = rec.movedOutMillis,
+                )
+              }
+            (duesEvents + tenantEvents).sortedByDescending { it.timestampMillis }
+          }
+
+        Card(
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          shape = RoundedCornerShape(18.dp),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+              .testTag("splitwise_member_activity_card"),
+        ) {
+          Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Column {
+              Text(
+                text = "Aktivitas Anggota Blok D1",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = "Log setoran iuran $monthNameFull $selectedYear & riwayat pergantian penghuni.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+
+            if (memberActivities.isEmpty()) {
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  text = "Belum ada aktivitas pembayaran anggota pada bulan $monthNameFull $selectedYear.",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(14.dp),
+                )
+              }
+            } else {
+              Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                memberActivities.forEach { act ->
+                  val badgeBg = if (act.isPayment) Emerald100 else JagoPurpleSoft
+                  val badgeFg = if (act.isPayment) Emerald900 else JagoPurple
+                  val shortNo = act.houseId.removePrefix("D1-")
+                  Row(
+                    modifier =
+                      Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { detailHouseId = act.houseId }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    Surface(
+                      color = badgeBg,
+                      shape = CircleShape,
+                      modifier = Modifier.size(38.dp),
+                    ) {
+                      Box(contentAlignment = Alignment.Center) {
+                        Text(
+                          text = shortNo,
+                          style = BankingNumberStyle.copy(fontSize = 12.sp),
+                          color = badgeFg,
+                        )
+                      }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(
+                        text = "${act.houseId} · ${act.actorName}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                      val timeStr =
+                        if (act.timestampMillis > 0L) dateFmt.format(Date(act.timestampMillis))
+                        else "Tercatat"
+                      Text(
+                        text = "${act.description} · $timeStr",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                    Surface(color = badgeBg, shape = RoundedCornerShape(50)) {
+                      Text(
+                        text = act.badgeText,
+                        style = BankingNumberStyle.copy(fontSize = 11.sp),
+                        color = badgeFg,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     } else {
       item {
+        val remainingDue = (21 - paidCount) * ledgerConfig.monthlyFee
+        val duesProgress = (paidCount / 21f).coerceIn(0f, 1f)
         Card(
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
           shape = RoundedCornerShape(18.dp),
-          modifier = Modifier.fillMaxWidth(),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp)),
         ) {
           Column(
             modifier = Modifier.padding(16.dp),
@@ -279,20 +451,73 @@ fun DuesTab(
                 Text(
                   text = "Iuran $monthNameFull $selectedYear",
                   style = MaterialTheme.typography.titleMedium,
-                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                  color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                   text = "$paidCount dari 21 rumah sudah lunas",
                   style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
               Text(
                 text = CurrencyFormat.formatRupiah(totalCollected),
                 style = BankingNumberStyle.copy(fontSize = 18.sp),
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = Emerald600,
               )
             }
+
+            Box(
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .height(8.dp)
+                  .clip(RoundedCornerShape(50))
+                  .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+              Box(
+                modifier =
+                  Modifier
+                    .fillMaxWidth(duesProgress.coerceAtLeast(if (paidCount > 0) 0.05f else 0f))
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(50))
+                    .background(if (paidCount == 21) Emerald600 else JagoGold),
+              )
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Surface(
+                color = Emerald100.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Text(
+                  text = "Terkumpul: ${CurrencyFormat.formatCompactRupiah(totalCollected)}",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = Emerald900,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+              }
+              Surface(
+                color = if (remainingDue == 0L) Emerald100.copy(alpha = 0.65f) else JagoGoldSoft,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Text(
+                  text =
+                    if (remainingDue == 0L) "Semua Lunas"
+                    else "Sisa tagihan: ${CurrencyFormat.formatCompactRupiah(remainingDue)}",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = if (remainingDue == 0L) Emerald900 else JagoGoldDark,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+              }
+            }
+
             if (isBendahara && paidCount < 21) {
               OutlinedButton(
                 onClick = {
@@ -433,19 +658,22 @@ fun DuesTab(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+              // Splitwise Circular House Monogram Avatar
               Surface(
-                color = if (isPaid) Emerald100 else MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(10.dp),
+                color = if (isPaid) Emerald100 else JagoGoldSoft,
+                shape = CircleShape,
+                modifier = Modifier.size(44.dp),
               ) {
-                Text(
-                  text = houseId,
-                  style = BankingNumberStyle.copy(fontSize = 12.sp),
-                  color = if (isPaid) Emerald900 else MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                )
+                Box(contentAlignment = Alignment.Center) {
+                  Text(
+                    text = houseId.removePrefix("D1-"),
+                    style = BankingNumberStyle.copy(fontSize = 14.sp),
+                    color = if (isPaid) Emerald900 else JagoGoldDark,
+                  )
+                }
               }
 
-              Column(modifier = Modifier.weight(1f)) {
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -456,6 +684,7 @@ fun DuesTab(
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                   )
                   if (isMyHouse) {
                     Surface(color = Emerald100, shape = RoundedCornerShape(50)) {
@@ -468,16 +697,36 @@ fun DuesTab(
                     }
                   }
                 }
-                Text(
-                  text = "$paidMonthsTotal/12 bln lunas di $selectedYear",
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                // Mini 12-dot Splitwise annual consistency indicator
+                val paidSet = yearSummary.paidMonthsForHouse(houseId)
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                  for (m in 1..12) {
+                    Box(
+                      modifier =
+                        Modifier
+                          .size(width = 7.dp, height = 5.dp)
+                          .clip(RoundedCornerShape(2.dp))
+                          .background(
+                            if (m in paidSet) Emerald600
+                            else MaterialTheme.colorScheme.surfaceVariant
+                          )
+                    )
+                  }
+                  Spacer(Modifier.width(4.dp))
+                  Text(
+                    text = "$paidMonthsTotal/12",
+                    style = BankingNumberStyle.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
                 if (houseHistory.isNotEmpty()) {
                   Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(top = 2.dp),
+                    modifier = Modifier.padding(top = 1.dp),
                   ) {
                     Icon(
                       imageVector = Icons.Default.History,
@@ -508,7 +757,7 @@ fun DuesTab(
 
               if (isBendahara) {
                 Surface(
-                  color = if (isPaid) Emerald600 else MaterialTheme.colorScheme.surfaceVariant,
+                  color = if (isPaid) Emerald600 else JagoGoldSoft,
                   shape = RoundedCornerShape(50),
                   modifier =
                     Modifier
@@ -527,27 +776,29 @@ fun DuesTab(
                       imageVector =
                         if (isPaid) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
                       contentDescription = if (isPaid) "Lunas" else "Tandai Lunas",
-                      tint = if (isPaid) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                      tint = if (isPaid) Color.White else JagoGoldDark,
                       modifier = Modifier.size(16.dp),
                     )
                     Text(
                       text = if (isPaid) "Lunas" else "Bayar ${CurrencyFormat.formatCompactRupiah(ledgerConfig.monthlyFee)}",
                       style = MaterialTheme.typography.labelLarge,
-                      color = if (isPaid) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                      fontWeight = FontWeight.SemiBold,
+                      color = if (isPaid) Color.White else JagoGoldDark,
                     )
                   }
                 }
               } else {
-                Surface(
-                  color = if (isPaid) Emerald100 else Amber100,
-                  shape = RoundedCornerShape(50),
-                ) {
+                Column(horizontalAlignment = Alignment.End) {
                   Text(
-                    text = if (isPaid) "Lunas" else "Belum",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (isPaid) Emerald900 else Amber600,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    text = if (isPaid) "Lunas" else "Belum bayar",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isPaid) Emerald600 else JagoGoldDark,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  Text(
+                    text = CurrencyFormat.formatCompactRupiah(ledgerConfig.monthlyFee),
+                    style = BankingNumberStyle.copy(fontSize = 12.sp),
+                    color = if (isPaid) Emerald600 else JagoGoldDark,
                   )
                 }
               }

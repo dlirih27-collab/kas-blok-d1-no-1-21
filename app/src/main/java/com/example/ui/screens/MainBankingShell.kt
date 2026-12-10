@@ -29,8 +29,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -373,7 +375,11 @@ fun MainBankingShell(
       },
       bottomBar = {
         if (!useRail) {
-          NavigationBar(windowInsets = WindowInsets.navigationBars) {
+          NavigationBar(
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 2.dp,
+            windowInsets = WindowInsets.navigationBars,
+          ) {
             navItems.forEachIndexed { index, item ->
               val selected = activeTab == index
               NavigationBarItem(
@@ -386,6 +392,12 @@ fun MainBankingShell(
                   )
                 },
                 label = { Text(stringResource(item.labelRes)) },
+                colors =
+                  NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                  ),
                 modifier = Modifier.testTag(item.testTag),
               )
             }
@@ -395,7 +407,10 @@ fun MainBankingShell(
     ) { innerPadding ->
       Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
         if (useRail) {
-          NavigationRail(modifier = Modifier.fillMaxHeight()) {
+          NavigationRail(
+            containerColor = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxHeight(),
+          ) {
             navItems.forEachIndexed { index, item ->
               val selected = activeTab == index
               NavigationRailItem(
@@ -408,6 +423,12 @@ fun MainBankingShell(
                   )
                 },
                 label = { Text(stringResource(item.labelRes)) },
+                colors =
+                  NavigationRailItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                  ),
                 modifier = Modifier.testTag(item.testTag),
               )
             }
@@ -469,6 +490,7 @@ fun MainBankingShell(
                 DuesTab(
                   ledgerConfig = ledgerConfig,
                   yearSummary = yearSummary,
+                  monthDoc = monthDoc,
                   tenantHistory = tenantHistory,
                   selectedYear = selectedYear,
                   selectedMonth = selectedMonth,

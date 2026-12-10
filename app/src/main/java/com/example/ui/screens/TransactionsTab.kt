@@ -41,6 +41,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,8 +76,11 @@ import com.example.data.TransactionType
 import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.components.TransactionItemCard
 import com.example.ui.theme.BankingNumberStyle
+import com.example.ui.theme.Coral100
 import com.example.ui.theme.Coral600
+import com.example.ui.theme.Emerald100
 import com.example.ui.theme.Emerald600
+import com.example.ui.theme.Emerald900
 import com.example.util.CurrencyFormat
 import com.example.util.ImageCompressionUtil
 import java.text.SimpleDateFormat
@@ -149,6 +153,7 @@ fun TransactionsTab(
   val filteredExpense = remember(filtered) {
     filtered.filter { it.parsedType == TransactionType.EXPENSE }.sumOf { it.amount }
   }
+  val filteredNet = filteredIncome - filteredExpense
   val groupedByDate =
     remember(filtered) {
       val idLocale = Locale.forLanguageTag("id-ID")
@@ -196,42 +201,94 @@ fun TransactionsTab(
       contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      // Ringkasan Periode & Hasil Filter
+      // Splitwise-style Group Cashflow Summary Banner
       item {
         val monthName = BlokD1Directory.monthNamesFull[(selectedMonth - 1).coerceIn(0, 11)]
-        Surface(
-          color = MaterialTheme.colorScheme.surface,
-          shape = RoundedCornerShape(16.dp),
-          modifier = Modifier.fillMaxWidth(),
+        Card(
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          shape = RoundedCornerShape(18.dp),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp)),
         ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+          Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Column {
-              Text(
-                text = "Mutasi $monthName $selectedYear",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-              Text(
-                text = "${filtered.size} transaksi ditampilkan",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column {
+                Text(
+                  text = "Riwayat Kas $monthName $selectedYear",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = "${filtered.size} aktivitas tercatat",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Surface(
+                color = if (filteredNet >= 0L) Emerald100 else Coral100,
+                shape = RoundedCornerShape(50),
+              ) {
+                val netPrefix = if (filteredNet > 0L) "+" else ""
+                Text(
+                  text = "$netPrefix${CurrencyFormat.formatCompactRupiah(filteredNet)}",
+                  style = BankingNumberStyle.copy(fontSize = 12.sp),
+                  color = if (filteredNet >= 0L) Emerald900 else Coral600,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+              }
             }
-            Column(horizontalAlignment = Alignment.End) {
-              Text(
-                text = "+${CurrencyFormat.formatCompactRupiah(filteredIncome)}",
-                style = BankingNumberStyle.copy(fontSize = 13.sp),
-                color = Emerald600,
-              )
-              Text(
-                text = "-${CurrencyFormat.formatCompactRupiah(filteredExpense)}",
-                style = BankingNumberStyle.copy(fontSize = 13.sp),
-                color = Coral600,
-              )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Surface(
+                color = Emerald100.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                  Text(
+                    text = "Total Masuk",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Emerald900.copy(alpha = 0.8f),
+                  )
+                  Text(
+                    text = "+${CurrencyFormat.formatRupiah(filteredIncome)}",
+                    style = BankingNumberStyle.copy(fontSize = 13.sp),
+                    color = Emerald600,
+                  )
+                }
+              }
+              Surface(
+                color = Coral100.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                  Text(
+                    text = "Total Keluar",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Coral600.copy(alpha = 0.9f),
+                  )
+                  Text(
+                    text = "-${CurrencyFormat.formatRupiah(filteredExpense)}",
+                    style = BankingNumberStyle.copy(fontSize = 13.sp),
+                    color = Coral600,
+                  )
+                }
+              }
             }
           }
         }
@@ -315,13 +372,29 @@ fun TransactionsTab(
       } else {
         groupedByDate.forEach { (dateLabel, txsForDate) ->
           item(key = "header_$dateLabel") {
-            Text(
-              text = dateLabel,
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
-            )
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = dateLabel,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(50),
+              ) {
+                Text(
+                  text = "${txsForDate.size} item",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+              }
+            }
           }
           items(txsForDate, key = { it.txId }) { tx ->
             val canBendaharaEdit = isBendahara && tx.parsedType != TransactionType.DUES
@@ -489,7 +562,6 @@ fun TransactionsTab(
           modifier = Modifier.fillMaxWidth().testTag("tx_note_input"),
         )
 
-        // Foto Bukti Nota / Struk Transfer
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text("Foto Bukti Nota / Struk (Opsional)", style = MaterialTheme.typography.labelLarge)
           if (previewBitmap != null) {

@@ -64,6 +64,7 @@ import com.example.ui.components.BankingHeroBalanceCard
 import com.example.ui.components.BundledMigrationBannerCard
 import com.example.ui.components.CombinedAnalyticsCard
 import com.example.ui.components.EditPaymentInfoDialog
+import com.example.ui.components.MonarchSummaryWidgetsRow
 import com.example.ui.components.PaymentInfoCard
 import com.example.ui.components.PendingAccessRequestsBannerCard
 import com.example.ui.components.QrisPreviewDialog
@@ -71,13 +72,16 @@ import com.example.ui.components.QuickActionItem
 import com.example.ui.components.QuickActionsRow
 import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.TransactionItemCard
-import com.example.ui.theme.Amber100
 import com.example.ui.theme.Amber600
 import com.example.ui.theme.Emerald100
 import com.example.ui.theme.Emerald600
 import com.example.ui.theme.Emerald900
-import com.example.ui.theme.Teal100
-import com.example.ui.theme.Teal600
+import com.example.ui.theme.JagoGoldDark
+import com.example.ui.theme.JagoGoldSoft
+import com.example.ui.theme.JagoPurple
+import com.example.ui.theme.JagoPurpleSoft
+import com.example.ui.theme.JagoSky
+import com.example.ui.theme.JagoSkySoft
 import com.example.util.ContactLauncher
 import com.example.util.CurrencyFormat
 
@@ -155,38 +159,39 @@ fun DashboardTab(
     )
   }
 
+  // Bank Jago Pocket-colored Quick Actions
   val quickActions =
     if (isBendahara) {
       listOf(
         QuickActionItem(
           label = "Catat Kas",
           icon = Icons.Default.AddCircle,
-          containerColor = Emerald100,
-          contentColor = Emerald900,
+          containerColor = JagoGoldSoft,
+          contentColor = JagoGoldDark,
           testTag = "quick_action_add_tx",
           onClick = onQuickAddTransaction,
         ),
         QuickActionItem(
           label = "Tandai Iuran",
           icon = Icons.Default.FactCheck,
-          containerColor = Teal100,
-          contentColor = Teal600,
+          containerColor = Emerald100,
+          contentColor = Emerald900,
           testTag = "quick_action_dues",
           onClick = onNavigateToDues,
         ),
         QuickActionItem(
           label = "Bagikan WA",
           icon = Icons.Default.Share,
-          containerColor = Amber100,
-          contentColor = Amber600,
+          containerColor = JagoSkySoft,
+          contentColor = JagoSky,
           testTag = "quick_action_share",
           onClick = onShareClick,
         ),
         QuickActionItem(
-          label = "Pengaturan",
+          label = "Panel Admin",
           icon = Icons.Default.Settings,
-          containerColor = MaterialTheme.colorScheme.surfaceVariant,
-          contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+          containerColor = JagoPurpleSoft,
+          contentColor = JagoPurple,
           testTag = "quick_action_settings",
           onClick = onOpenSettings,
         ),
@@ -196,32 +201,32 @@ fun DashboardTab(
         QuickActionItem(
           label = if (paymentInfo.hasQris) "Bayar QRIS" else "Rekening",
           icon = Icons.Default.QrCode2,
-          containerColor = Emerald100,
-          contentColor = Emerald900,
+          containerColor = JagoGoldSoft,
+          contentColor = JagoGoldDark,
           testTag = "quick_action_qris",
           onClick = { showQrisPreview = true },
         ),
         QuickActionItem(
           label = "Konfirmasi",
           icon = Icons.AutoMirrored.Filled.Chat,
-          containerColor = Teal100,
-          contentColor = Teal600,
+          containerColor = Emerald100,
+          contentColor = Emerald900,
           testTag = "quick_action_confirm_wa",
           onClick = sendPaymentConfirmationWa,
         ),
         QuickActionItem(
           label = "21 Rumah",
           icon = Icons.Default.GridView,
-          containerColor = Amber100,
-          contentColor = Amber600,
+          containerColor = JagoPurpleSoft,
+          contentColor = JagoPurple,
           testTag = "quick_action_dues_grid",
           onClick = onNavigateToDues,
         ),
         QuickActionItem(
           label = "Mutasi",
           icon = Icons.AutoMirrored.Filled.ReceiptLong,
-          containerColor = MaterialTheme.colorScheme.surfaceVariant,
-          contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+          containerColor = JagoSkySoft,
+          contentColor = JagoSky,
           testTag = "quick_action_transactions",
           onClick = onNavigateToTransactions,
         ),
@@ -233,6 +238,7 @@ fun DashboardTab(
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
+    // 1. Bank Jago Hero Kantong Card
     item {
       BankingHeroBalanceCard(
         balance = yearSummary.currentBalance,
@@ -251,10 +257,26 @@ fun DashboardTab(
       )
     }
 
+    // 2. Quick Actions Bar
     item {
       QuickActionsRow(actions = quickActions)
     }
 
+    // 3. Monarch Money 2-Column KPI Widgets (Target Iuran + Arus Kas Bersih)
+    item {
+      MonarchSummaryWidgetsRow(
+        paidCount = paidCount,
+        monthlyFee = ledgerConfig.monthlyFee,
+        monthIncome = monthIncome,
+        monthExpense = monthExpense,
+        selectedMonth = selectedMonth,
+        balanceHidden = balanceHidden,
+        onDuesWidgetClick = onNavigateToDues,
+        onCashflowWidgetClick = onNavigateToTransactions,
+      )
+    }
+
+    // 4. Urgent / Action Needed Widgets (App Update, Migration, Approvals)
     item {
       AppUpdateBannerCard(
         appUpdate = effectiveAppUpdate,
@@ -285,15 +307,15 @@ fun DashboardTab(
       }
     }
 
-    // Kartu Status Rumah Pribadi Warga (Jelas & Ramah Semua Usia + Aksi Langsung)
+    // 5. Monarch "Your Standing" Widget for Warga
     if (sessionRole is SessionRole.Warga) {
       item {
         val paidThisMonth = yearSummary.isHousePaid(sessionRole.houseId, selectedMonth)
         val paidMonthsCount = yearSummary.paidMonthsForHouse(sessionRole.houseId).size
         val myPhone = ledgerConfig.phoneFor(sessionRole.houseId)
         val borderTint = if (paidThisMonth) Emerald600.copy(alpha = 0.35f) else Amber600.copy(alpha = 0.5f)
-        val badgeColor = if (paidThisMonth) Emerald100 else Amber100
-        val badgeTextColor = if (paidThisMonth) Emerald900 else Amber600
+        val badgeColor = if (paidThisMonth) Emerald100 else JagoGoldSoft
+        val badgeTextColor = if (paidThisMonth) Emerald900 else JagoGoldDark
 
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -398,7 +420,7 @@ fun DashboardTab(
       }
     }
 
-    // Papan Pengumuman Warga Blok D1
+    // 6. Monarch Community Announcements Widget
     item {
       AnnouncementsSection(
         announcements = announcements,
@@ -410,7 +432,7 @@ fun DashboardTab(
       )
     }
 
-    // Grafik Gabungan Ber-Tab (Arus Kas | Komposisi)
+    // 7. Bank Jago Charts inside Monarch Widget Frame
     item {
       CombinedAnalyticsCard(
         monthlyIncome = yearSummary.monthlyIncome,
@@ -423,7 +445,7 @@ fun DashboardTab(
       )
     }
 
-    // Info Rekening & QRIS Pembayaran Iuran
+    // 8. Rekening & QRIS Widget
     item {
       PaymentInfoCard(
         paymentInfo = paymentInfo,
@@ -435,9 +457,10 @@ fun DashboardTab(
       )
     }
 
+    // 9. Splitwise Recent Activity Widget
     item {
       SectionHeaderRow(
-        title = "Mutasi ${BlokD1Directory.monthNamesShort[(selectedMonth - 1).coerceIn(0, 11)]} $selectedYear",
+        title = "Aktivitas ${BlokD1Directory.monthNamesShort[(selectedMonth - 1).coerceIn(0, 11)]} $selectedYear",
         actionLabel = "Lihat Semua",
         onActionClick = onNavigateToTransactions,
       )
@@ -448,12 +471,15 @@ fun DashboardTab(
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
           shape = RoundedCornerShape(16.dp),
-          modifier = Modifier.fillMaxWidth(),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
         ) {
           Text(
             text =
               if (isBendahara) "Belum ada mutasi pada bulan ini. Ketuk Catat Kas di atas untuk mulai mencatat."
-              else "Belum ada catatan transaksi pada bulan $monthNameFull $selectedYear.",
+              else "Belum ada aktivitas transaksi pada bulan $monthNameFull $selectedYear.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(16.dp),

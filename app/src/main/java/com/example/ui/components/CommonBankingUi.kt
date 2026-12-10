@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -31,9 +31,11 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Settings
@@ -85,9 +87,15 @@ import com.example.ui.theme.Emerald100
 import com.example.ui.theme.Emerald400
 import com.example.ui.theme.Emerald500
 import com.example.ui.theme.Emerald600
-import com.example.ui.theme.Emerald800
 import com.example.ui.theme.Emerald900
-import com.example.ui.theme.Teal600
+import com.example.ui.theme.JagoGold
+import com.example.ui.theme.JagoGoldBright
+import com.example.ui.theme.JagoGoldDark
+import com.example.ui.theme.JagoGoldSoft
+import com.example.ui.theme.JagoInk
+import com.example.ui.theme.JagoInkElevated
+import com.example.ui.theme.JagoPurple
+import com.example.ui.theme.JagoSky
 import com.example.util.CurrencyFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -113,6 +121,7 @@ fun CompactAppHeader(
       is SessionRole.Warga -> sessionRole.houseId
       SessionRole.Unselected -> "Warga"
     }
+  val isBendahara = sessionRole is SessionRole.Bendahara
 
   Surface(
     color = MaterialTheme.colorScheme.background,
@@ -135,7 +144,7 @@ fun CompactAppHeader(
           modifier =
             Modifier
               .size(38.dp)
-              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+              .border(1.5.dp, JagoGold.copy(alpha = 0.65f), CircleShape),
         ) {
           Image(
             painter = painterResource(id = R.drawable.logo_blok_d1),
@@ -148,14 +157,15 @@ fun CompactAppHeader(
           Text(
             text = "Kas Blok D1",
             style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
           Surface(
             color =
-              if (sessionRole is SessionRole.Bendahara) Color(0xFFD97706).copy(alpha = 0.14f)
-              else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+              if (isBendahara) JagoGoldSoft
+              else MaterialTheme.colorScheme.secondaryContainer,
             shape = RoundedCornerShape(50),
             modifier =
               Modifier
@@ -172,17 +182,17 @@ fun CompactAppHeader(
                 imageVector = Icons.Default.Lock,
                 contentDescription = null,
                 tint =
-                  if (sessionRole is SessionRole.Bendahara) Color(0xFFD97706)
-                  else MaterialTheme.colorScheme.primary,
+                  if (isBendahara) JagoGoldDark
+                  else MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = Modifier.size(10.dp),
               )
               Text(
                 text = roleChipLabel,
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color =
-                  if (sessionRole is SessionRole.Bendahara) Color(0xFFD97706)
-                  else MaterialTheme.colorScheme.onPrimaryContainer,
+                  if (isBendahara) JagoGoldDark
+                  else MaterialTheme.colorScheme.onSecondaryContainer,
               )
             }
           }
@@ -193,7 +203,6 @@ fun CompactAppHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        // Compact Period Pill < Nov 2026 >
         Surface(
           color = MaterialTheme.colorScheme.surface,
           shape = RoundedCornerShape(50),
@@ -236,7 +245,7 @@ fun CompactAppHeader(
               Icon(
                 imageVector = Icons.Default.CalendarMonth,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = JagoGold,
                 modifier = Modifier.size(14.dp),
               )
               Text(
@@ -384,6 +393,9 @@ fun PeriodPickerBottomSheet(
   }
 }
 
+/**
+ * Bank Jago-inspired "Kantong Kas Utama" Balance Card.
+ */
 @Composable
 fun BankingHeroBalanceCard(
   balance: Long,
@@ -415,25 +427,25 @@ fun BankingHeroBalanceCard(
     modifier =
       modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(24.dp))
+        .clip(RoundedCornerShape(26.dp))
         .background(
           brush =
             Brush.linearGradient(
-              colors = listOf(Emerald900, Emerald800, Color(0xFF0A4A43)),
+              colors = listOf(JagoInk, JagoInkElevated, Color(0xFF282038)),
               start = Offset.Zero,
-              end = Offset(950f, 750f),
+              end = Offset(1000f, 800f),
             )
         )
         .drawBehind {
           drawCircle(
-            color = Color.White.copy(alpha = 0.06f),
-            radius = size.height * 0.65f,
-            center = Offset(size.width * 0.92f, size.height * 0.14f),
+            color = JagoGold.copy(alpha = 0.16f),
+            radius = size.height * 0.62f,
+            center = Offset(size.width * 0.94f, size.height * 0.10f),
           )
           drawCircle(
-            color = Emerald500.copy(alpha = 0.14f),
-            radius = size.height * 0.44f,
-            center = Offset(size.width * 0.10f, size.height * 0.98f),
+            color = Emerald500.copy(alpha = 0.12f),
+            radius = size.height * 0.45f,
+            center = Offset(size.width * 0.08f, size.height * 0.98f),
           )
         }
         .padding(20.dp)
@@ -444,20 +456,39 @@ fun BankingHeroBalanceCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Text(
-              text = "Saldo Kas Blok D1 ($selectedYear)",
-              style = MaterialTheme.typography.bodyMedium,
-              color = Emerald100.copy(alpha = 0.85f),
-            )
+            Surface(
+              color = JagoGoldBright.copy(alpha = 0.18f),
+              shape = RoundedCornerShape(50),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Default.AccountBalanceWallet,
+                  contentDescription = null,
+                  tint = JagoGoldBright,
+                  modifier = Modifier.size(13.dp),
+                )
+                Text(
+                  text = "Kantong Utama · $selectedYear",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = JagoGoldBright,
+                )
+              }
+            }
+
             Box(
               modifier =
                 Modifier
-                  .size(28.dp)
+                  .size(30.dp)
                   .clip(CircleShape)
                   .background(Color.White.copy(alpha = 0.12f))
                   .clickable(onClick = onToggleBalanceVisibility)
@@ -477,23 +508,23 @@ fun BankingHeroBalanceCard(
 
           Text(
             text = if (balanceHidden) "Rp ••••••••" else CurrencyFormat.formatRupiah(balance),
-            style = BankingNumberStyle.copy(fontSize = 30.sp, lineHeight = 36.sp),
+            style = BankingNumberStyle.copy(fontSize = 31.sp, lineHeight = 36.sp),
             color = Color.White,
             modifier = Modifier.testTag("hero_balance_text"),
           )
 
           Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Surface(
               color =
-                if (netMonthly >= 0L) Emerald500.copy(alpha = 0.24f)
-                else Coral400.copy(alpha = 0.24f),
+                if (netMonthly >= 0L) Emerald500.copy(alpha = 0.22f)
+                else Coral400.copy(alpha = 0.22f),
               shape = RoundedCornerShape(50),
             ) {
               Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
               ) {
@@ -520,29 +551,29 @@ fun BankingHeroBalanceCard(
               }
             }
             Text(
-              text = "${CurrencyFormat.formatCompactRupiah(monthlyFee)}/bln",
+              text = "Iuran ${CurrencyFormat.formatCompactRupiah(monthlyFee)}/bln",
               style = MaterialTheme.typography.labelMedium,
               color = Color.White.copy(alpha = 0.72f),
             )
           }
         }
 
-        // Circular Collection Ring (18/21 Lunas)
+        // Bank Jago Golden Pocket Progress Ring (X/21 Lunas)
         Box(
-          modifier = Modifier.size(72.dp),
+          modifier = Modifier.size(76.dp),
           contentAlignment = Alignment.Center,
         ) {
-          Canvas(modifier = Modifier.size(72.dp)) {
-            val strokeW = 6.dp.toPx()
+          Canvas(modifier = Modifier.size(76.dp)) {
+            val strokeW = 6.5.dp.toPx()
             drawArc(
-              color = Color.White.copy(alpha = 0.16f),
+              color = Color.White.copy(alpha = 0.14f),
               startAngle = 0f,
               sweepAngle = 360f,
               useCenter = false,
               style = Stroke(width = strokeW),
             )
             drawArc(
-              color = Emerald400,
+              color = JagoGoldBright,
               startAngle = -90f,
               sweepAngle = (animatedRatio * 360f).coerceAtLeast(if (paidHousesCount > 0) 6f else 0f),
               useCenter = false,
@@ -552,31 +583,32 @@ fun BankingHeroBalanceCard(
           Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
               text = "$paidHousesCount/21",
-              style = BankingNumberStyle.copy(fontSize = 14.sp),
+              style = BankingNumberStyle.copy(fontSize = 15.sp),
               color = Color.White,
             )
             Text(
               text = "Lunas",
               style = MaterialTheme.typography.labelSmall,
               fontSize = 9.sp,
-              color = Emerald100.copy(alpha = 0.85f),
+              color = JagoGoldBright,
             )
           }
         }
       }
 
+      // Bank Jago Mini-Kantong Strip (Masuk vs Keluar)
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         HeroMetricPill(
-          label = "Masuk ($monthLabel)",
+          label = "Kantong Masuk ($monthLabel)",
           amountText = if (balanceHidden) "Rp •••••" else CurrencyFormat.formatRupiah(monthIncome),
           isPositive = true,
           modifier = Modifier.weight(1f),
         )
         HeroMetricPill(
-          label = "Keluar ($monthLabel)",
+          label = "Kantong Keluar ($monthLabel)",
           amountText = if (balanceHidden) "Rp •••••" else CurrencyFormat.formatRupiah(monthExpense),
           isPositive = false,
           modifier = Modifier.weight(1f),
@@ -588,7 +620,7 @@ fun BankingHeroBalanceCard(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Surface(
-          color = Color.White.copy(alpha = 0.14f),
+          color = JagoGoldBright,
           shape = RoundedCornerShape(12.dp),
           modifier =
             Modifier
@@ -606,14 +638,15 @@ fun BankingHeroBalanceCard(
             Icon(
               imageVector = Icons.Default.Share,
               contentDescription = "Bagikan Laporan",
-              tint = Color.White,
+              tint = JagoInk,
               modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(6.dp))
             Text(
               text = "Bagikan Rekap",
               style = MaterialTheme.typography.labelLarge,
-              color = Color.White,
+              fontWeight = FontWeight.Bold,
+              color = JagoInk,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -659,6 +692,190 @@ fun BankingHeroBalanceCard(
   }
 }
 
+/**
+ * Monarch Money-inspired 2-Column KPI Widget Row (Target Iuran + Arus Kas Bersih).
+ */
+@Composable
+fun MonarchSummaryWidgetsRow(
+  paidCount: Int,
+  monthlyFee: Long,
+  monthIncome: Long,
+  monthExpense: Long,
+  selectedMonth: Int,
+  balanceHidden: Boolean,
+  onDuesWidgetClick: () -> Unit,
+  onCashflowWidgetClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val monthShort = BlokD1Directory.monthNamesShort[(selectedMonth - 1).coerceIn(0, 11)]
+  val collectedDues = paidCount * monthlyFee
+  val targetDues = 21L * monthlyFee
+  val duesProgress = (paidCount / 21f).coerceIn(0f, 1f)
+  val animDuesProgress by
+    animateFloatAsState(
+      targetValue = duesProgress,
+      animationSpec = spring(stiffness = Spring.StiffnessLow),
+      label = "monarchDuesProgress",
+    )
+
+  val netCashflow = monthIncome - monthExpense
+  val totalFlow = (monthIncome + monthExpense).coerceAtLeast(1L)
+  val incomeShare = (monthIncome.toFloat() / totalFlow.toFloat()).coerceIn(0f, 1f)
+  val animIncomeShare by
+    animateFloatAsState(
+      targetValue = incomeShare,
+      animationSpec = spring(stiffness = Spring.StiffnessLow),
+      label = "monarchIncomeShare",
+    )
+
+  Row(
+    modifier = modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    // Left Monarch Widget: Target Iuran
+    Card(
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+      shape = RoundedCornerShape(18.dp),
+      modifier =
+        Modifier
+          .weight(1f)
+          .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+          .clip(RoundedCornerShape(18.dp))
+          .clickable(onClick = onDuesWidgetClick)
+          .testTag("monarch_dues_widget"),
+    ) {
+      Column(
+        modifier = Modifier.padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "Iuran $monthShort",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Icon(
+            imageVector = Icons.Default.CheckCircle,
+            contentDescription = null,
+            tint = Emerald600,
+            modifier = Modifier.size(16.dp),
+          )
+        }
+        Text(
+          text = "$paidCount / 21 Rumah",
+          style = BankingNumberStyle.copy(fontSize = 16.sp),
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Box(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .height(7.dp)
+              .clip(RoundedCornerShape(50))
+              .background(MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+          Box(
+            modifier =
+              Modifier
+                .fillMaxWidth(animDuesProgress.coerceAtLeast(if (paidCount > 0) 0.06f else 0f))
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(50))
+                .background(if (paidCount == 21) Emerald600 else JagoGold),
+          )
+        }
+        Text(
+          text =
+            if (balanceHidden) "•••• / ••••"
+            else "${CurrencyFormat.formatCompactRupiah(collectedDues)} dr ${CurrencyFormat.formatCompactRupiah(targetDues)}",
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+
+    // Right Monarch Widget: Arus Bersih
+    Card(
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+      shape = RoundedCornerShape(18.dp),
+      modifier =
+        Modifier
+          .weight(1f)
+          .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+          .clip(RoundedCornerShape(18.dp))
+          .clickable(onClick = onCashflowWidgetClick)
+          .testTag("monarch_cashflow_widget"),
+    ) {
+      Column(
+        modifier = Modifier.padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "Arus Kas $monthShort",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Icon(
+            imageVector =
+              if (netCashflow >= 0L) Icons.AutoMirrored.Filled.TrendingUp
+              else Icons.AutoMirrored.Filled.TrendingDown,
+            contentDescription = null,
+            tint = if (netCashflow >= 0L) Emerald600 else Coral600,
+            modifier = Modifier.size(16.dp),
+          )
+        }
+        val netText =
+          when {
+            balanceHidden -> "Rp •••••"
+            netCashflow > 0L -> "+${CurrencyFormat.formatCompactRupiah(netCashflow)}"
+            else -> CurrencyFormat.formatCompactRupiah(netCashflow)
+          }
+        Text(
+          text = netText,
+          style = BankingNumberStyle.copy(fontSize = 16.sp),
+          color = if (netCashflow >= 0L) Emerald600 else Coral600,
+        )
+        Box(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .height(7.dp)
+              .clip(RoundedCornerShape(50))
+              .background(if (monthExpense > 0L) Coral600.copy(alpha = 0.78f) else MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+          Box(
+            modifier =
+              Modifier
+                .fillMaxWidth(if (monthIncome > 0L) animIncomeShare else 0f)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(50))
+                .background(Emerald500),
+          )
+        }
+        Text(
+          text =
+            if (balanceHidden) "Masuk • / Keluar •"
+            else "+${CurrencyFormat.formatCompactRupiah(monthIncome)} · -${CurrencyFormat.formatCompactRupiah(monthExpense)}",
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+}
+
 data class QuickActionItem(
   val label: String,
   val icon: ImageVector,
@@ -691,7 +908,7 @@ fun QuickActionsRow(
       ) {
         Surface(
           color = action.containerColor,
-          shape = CircleShape,
+          shape = RoundedCornerShape(16.dp),
           modifier = Modifier.size(50.dp),
         ) {
           Box(contentAlignment = Alignment.Center) {
@@ -724,9 +941,14 @@ private fun HeroMetricPill(
   modifier: Modifier = Modifier,
 ) {
   Surface(
-    color = Color.Black.copy(alpha = 0.22f),
+    color = Color.White.copy(alpha = 0.08f),
     shape = RoundedCornerShape(14.dp),
-    modifier = modifier,
+    modifier =
+      modifier.border(
+        width = 1.dp,
+        color = Color.White.copy(alpha = 0.09f),
+        shape = RoundedCornerShape(14.dp),
+      ),
   ) {
     Row(
       modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -734,7 +956,7 @@ private fun HeroMetricPill(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Surface(
-        color = if (isPositive) Emerald500.copy(alpha = 0.25f) else Coral400.copy(alpha = 0.25f),
+        color = if (isPositive) Emerald500.copy(alpha = 0.24f) else Coral400.copy(alpha = 0.24f),
         shape = CircleShape,
         modifier = Modifier.size(26.dp),
       ) {
@@ -751,6 +973,7 @@ private fun HeroMetricPill(
           style = MaterialTheme.typography.labelMedium,
           color = Color.White.copy(alpha = 0.72f),
           maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
         Text(
           text = amountText,
@@ -830,6 +1053,9 @@ fun MonthYearSelectorBar(
   }
 }
 
+/**
+ * Splitwise-inspired Transaction & Activity Row with Date Stamp Badge + Clear Settlement Impact.
+ */
 @Composable
 fun TransactionItemCard(
   tx: CashTransaction,
@@ -843,13 +1069,26 @@ fun TransactionItemCard(
     when {
       isExpense -> Coral600
       isDues -> Emerald600
-      else -> Teal600
+      else -> JagoSky
     }
-  val dateStr =
+  val stampBg =
+    when {
+      isExpense -> Coral600.copy(alpha = 0.11f)
+      isDues -> Emerald600.copy(alpha = 0.11f)
+      else -> JagoPurple.copy(alpha = 0.11f)
+    }
+  val idLocale = Locale.forLanguageTag("id-ID")
+  val dayNumStr =
     if (tx.dateMillis > 0L) {
-      SimpleDateFormat("dd MMM yyyy", Locale.forLanguageTag("id-ID")).format(Date(tx.dateMillis))
+      SimpleDateFormat("dd", idLocale).format(Date(tx.dateMillis))
     } else {
-      "Baru tercatat"
+      "••"
+    }
+  val monthAbbrevStr =
+    if (tx.dateMillis > 0L) {
+      SimpleDateFormat("MMM", idLocale).format(Date(tx.dateMillis)).uppercase(idLocale)
+    } else {
+      "BARU"
     }
 
   Card(
@@ -858,27 +1097,40 @@ fun TransactionItemCard(
     modifier =
       modifier
         .fillMaxWidth()
+        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
         .clip(RoundedCornerShape(16.dp))
         .clickable(enabled = canEdit || tx.hasReceipt, onClick = onClick),
   ) {
     Row(
-      modifier = Modifier.padding(14.dp),
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+      // Splitwise Calendar Stamp Tile
       Surface(
-        color = accentColor.copy(alpha = 0.12f),
-        shape = CircleShape,
-        modifier = Modifier.size(42.dp),
+        color = stampBg,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.size(width = 46.dp, height = 48.dp),
       ) {
-        Icon(
-          imageVector =
-            if (isExpense) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
-          contentDescription = tx.parsedType.label,
-          tint = accentColor,
-          modifier = Modifier.padding(10.dp),
-        )
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center,
+        ) {
+          Text(
+            text = monthAbbrevStr.take(3),
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            color = accentColor,
+          )
+          Text(
+            text = dayNumStr,
+            style = BankingNumberStyle.copy(fontSize = 15.sp),
+            color = accentColor,
+          )
+        }
       }
+
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
           text =
@@ -889,18 +1141,33 @@ fun TransactionItemCard(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
-        val sub =
-          if (tx.note.isNotBlank()) "${tx.note} · $dateStr"
-          else "${tx.parsedType.label} · $dateStr"
+        val narrative =
+          when {
+            isDues -> tx.note.ifBlank { "Melunasi iuran warga" }
+            tx.note.isNotBlank() -> tx.note
+            else -> tx.parsedType.label
+          }
         Text(
-          text = sub,
+          text = narrative,
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
       }
+
       Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+          text =
+            when {
+              isExpense -> "Keluar"
+              isDues -> "Iuran"
+              else -> "Masuk"
+            },
+          style = MaterialTheme.typography.labelSmall,
+          fontSize = 10.sp,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         val sign = if (isExpense) "-" else "+"
         Text(
           text = "$sign${CurrencyFormat.formatRupiah(tx.amount)}",
@@ -935,7 +1202,7 @@ fun TransactionItemCard(
           }
           if (canEdit && !isDues) {
             Text(
-              text = "Ketuk edit",
+              text = "Edit",
               style = MaterialTheme.typography.labelMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               fontSize = 10.sp,

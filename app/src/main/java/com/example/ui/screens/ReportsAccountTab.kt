@@ -6,9 +6,11 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -27,29 +29,34 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.SettingsBrightness
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SupervisorAccount
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -68,10 +75,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -83,9 +95,6 @@ import com.example.data.MonthlyTransactionsDoc
 import com.example.data.PaymentInfo
 import com.example.data.SessionRole
 import com.example.data.YearlyLedgerSummary
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.SettingsBrightness
 import com.example.ui.components.AccessRequestsManagementDialog
 import com.example.ui.components.AppVersionCard
 import com.example.ui.components.DeleteAccountConfirmDialog
@@ -96,8 +105,17 @@ import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.components.TreasuryDonutChartCard
 import com.example.ui.theme.BankingNumberStyle
 import com.example.ui.theme.Coral600
+import com.example.ui.theme.Emerald100
 import com.example.ui.theme.Emerald600
+import com.example.ui.theme.Emerald900
+import com.example.ui.theme.JagoGoldDark
+import com.example.ui.theme.JagoGoldSoft
+import com.example.ui.theme.JagoPurple
+import com.example.ui.theme.JagoPurpleSoft
+import com.example.ui.theme.JagoSky
+import com.example.ui.theme.JagoSkySoft
 import com.example.ui.theme.ThemeMode
+import com.example.util.ContactLauncher
 import com.example.util.CurrencyFormat
 import com.example.util.DuesReminderScheduler
 
@@ -221,13 +239,14 @@ fun ReportsAccountTab(
   val paidCount = yearSummary.paidHousesCountForMonth(selectedMonth)
   val monthIncome = yearSummary.monthlyIncome[selectedMonth.toString()] ?: 0L
   val monthExpense = yearSummary.monthlyExpense[selectedMonth.toString()] ?: 0L
+  val paymentInfo = remember(ledgerConfig) { ledgerConfig.parsedPaymentInfo() }
 
   LazyColumn(
     modifier = Modifier.fillMaxSize().testTag("reports_tab"),
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
-    // Segmented switcher: Laporan Kas vs Akun & Pengaturan
+    // Segmented switcher: Laporan Kas vs Panel & Pengaturan
     item {
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -242,104 +261,146 @@ fun ReportsAccountTab(
         FilterChip(
           selected = activeSubTab == 1,
           onClick = { onSubTabChange(1) },
-          label = { Text("Akun & Pengaturan") },
+          label = { Text(if (isBendahara) "Panel & Pengaturan" else "Akun & Pengaturan") },
           modifier = Modifier.weight(1f).testTag("subtab_pengaturan_chip"),
         )
       }
     }
 
     if (activeSubTab == 0) {
-      // Summary statement card
+      // Xero-inspired Financial Statement Card
       item {
-      Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(20.dp),
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
-      ) {
-        Column(
-          modifier = Modifier.padding(18.dp),
-          verticalArrangement = Arrangement.spacedBy(10.dp),
+        Card(
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          shape = RoundedCornerShape(20.dp),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
         ) {
-          Text(
-            text = "Ringkasan Laporan Kas",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-          Text(
-            text = "Periode $monthName $selectedYear · ${monthDoc.parsedTransactions().size} mutasi tercatat",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+          Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column {
+                Text(
+                  text = "Laporan Posisi Kas",
+                  style = MaterialTheme.typography.titleLarge,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = "Periode $monthName $selectedYear · ${monthDoc.parsedTransactions().size} mutasi",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Surface(color = Emerald100, shape = RoundedCornerShape(50)) {
+                Text(
+                  text = "Tersinkron",
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = Emerald900,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+              }
+            }
 
-          ReportMetricRow("Saldo Awal ($selectedYear)", yearSummary.openingBalance)
-          ReportMetricRow("Total Iuran Wajib ($selectedYear)", yearSummary.totalDuesIncome, Emerald600)
-          ReportMetricRow("Total Pemasukan Lain ($selectedYear)", yearSummary.totalOtherIncome, Emerald600)
-          ReportMetricRow("Total Pengeluaran ($selectedYear)", yearSummary.totalExpense, Coral600)
-          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-          ReportMetricRow("Saldo Kas Terkini", yearSummary.currentBalance, MaterialTheme.colorScheme.primary)
-          ReportMetricRow("Pemasukan ($monthName)", monthIncome)
-          ReportMetricRow("Pengeluaran ($monthName)", monthExpense)
-          ReportMetricRow("Rumah Lunas ($monthName)", paidCount.toLong(), suffix = " / 21 Rumah", formatAsMoney = false)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Text(
+              text = "REKONSILIASI TAHUNAN ($selectedYear)",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ReportMetricRow("Saldo Awal Tahun ($selectedYear)", yearSummary.openingBalance)
+            ReportMetricRow("(+) Total Iuran Wajib", yearSummary.totalDuesIncome, Emerald600)
+            ReportMetricRow("(+) Total Pemasukan Lain", yearSummary.totalOtherIncome, Emerald600)
+            ReportMetricRow("(-) Total Pengeluaran", yearSummary.totalExpense, Coral600)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            ReportMetricRow("Saldo Kas Terkini", yearSummary.currentBalance, MaterialTheme.colorScheme.primary)
+
+            Spacer(Modifier.height(2.dp))
+            Text(
+              text = "RINGKASAN BULAN ${monthName.uppercase()}",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ReportMetricRow("Pemasukan ($monthName)", monthIncome, Emerald600)
+            ReportMetricRow("Pengeluaran ($monthName)", monthExpense, Coral600)
+            val monthNet = monthIncome - monthExpense
+            ReportMetricRow(
+              "Arus Kas Bersih ($monthName)",
+              monthNet,
+              if (monthNet >= 0L) Emerald600 else Coral600,
+            )
+            ReportMetricRow(
+              "Kepatuhan Iuran ($monthName)",
+              paidCount.toLong(),
+              suffix = " / 21 Rumah",
+              formatAsMoney = false,
+            )
+          }
         }
       }
-    }
 
-    // Export / Share buttons
-    item {
-      Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(20.dp),
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
-      ) {
-        Column(
-          modifier = Modifier.padding(18.dp),
-          verticalArrangement = Arrangement.spacedBy(10.dp),
+      // Export / Share buttons
+      item {
+        Card(
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          shape = RoundedCornerShape(20.dp),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
         ) {
-          Text(
-            text = "Bagikan Ringkasan Laporan",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-          Text(
-            text = "Kirim rekap ke WhatsApp atau ekspor PDF resmi bertabel lengkap dengan logo & tanda tangan Bendahara.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Button(
-              onClick = onShareTextReport,
-              shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.weight(1f).height(50.dp).testTag("share_text_report_button"),
+            Text(
+              text = "Distribusi & Ekspor Laporan",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+              text = "Kirim rekap ke WhatsApp warga atau unduh dokumen PDF resmi lengkap dengan tanda tangan Bendahara.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-              Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Bagikan Teks")
-            }
-            OutlinedButton(
-              onClick = onSharePdfReport,
-              shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.weight(1f).height(50.dp).testTag("share_pdf_report_button"),
-            ) {
-              Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Ekspor PDF")
+              Button(
+                onClick = onShareTextReport,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f).height(50.dp).testTag("share_text_report_button"),
+              ) {
+                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Bagikan Teks")
+              }
+              OutlinedButton(
+                onClick = onSharePdfReport,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f).height(50.dp).testTag("share_pdf_report_button"),
+              ) {
+                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Ekspor PDF")
+              }
             }
           }
         }
       }
-    }
 
-      // Grafik Bulanan & Komposisi Dana Lengkap di tab Laporan
       item {
         MonthlyCashflowBarChart(
           monthlyIncome = yearSummary.monthlyIncome,
@@ -357,6 +418,206 @@ fun ReportsAccountTab(
         )
       }
     } else {
+      // Xero-inspired Treasurer Administration Console (shown prominently to Bendahara)
+      if (isBendahara) {
+        item {
+          Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(20.dp),
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+                .testTag("xero_treasurer_console"),
+          ) {
+            Column(
+              modifier = Modifier.padding(18.dp),
+              verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Surface(
+                    color = JagoSkySoft,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.size(38.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Default.AdminPanelSettings,
+                      contentDescription = null,
+                      tint = JagoSky,
+                      modifier = Modifier.padding(8.dp),
+                    )
+                  }
+                  Column {
+                    Text(
+                      text = "Panel Administrasi Bendahara",
+                      style = MaterialTheme.typography.titleMedium,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                      text = "Kontrol buku kas, akses warga & rekening",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+              }
+
+              // Xero "Hal yang Perlu Ditinjau" Action Queue Strip
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                XeroQueueTile(
+                  title = "Persetujuan",
+                  value = "${pendingAccessRequests.size} Antri",
+                  highlightBg = if (pendingAccessRequests.isNotEmpty()) JagoGoldSoft else MaterialTheme.colorScheme.surfaceVariant,
+                  highlightFg = if (pendingAccessRequests.isNotEmpty()) JagoGoldDark else MaterialTheme.colorScheme.onSurfaceVariant,
+                  onClick = { showAccessApprovalDialog = true },
+                  modifier = Modifier.weight(1f),
+                )
+                XeroQueueTile(
+                  title = "Tagihan $monthName",
+                  value = "${21 - paidCount} Belum",
+                  highlightBg = if (paidCount < 21) Coral600.copy(alpha = 0.12f) else Emerald100,
+                  highlightFg = if (paidCount < 21) Coral600 else Emerald900,
+                  onClick = {
+                    ContactLauncher.shareUnpaidSummaryToWhatsApp(
+                      context = context,
+                      ledger = ledgerConfig,
+                      summary = yearSummary,
+                      month = selectedMonth,
+                    )
+                  },
+                  modifier = Modifier.weight(1f),
+                )
+                XeroQueueTile(
+                  title = "QRIS & Bank",
+                  value = if (paymentInfo.isConfigured) "Aktif" else "Atur",
+                  highlightBg = if (paymentInfo.isConfigured) Emerald100 else JagoGoldSoft,
+                  highlightFg = if (paymentInfo.isConfigured) Emerald900 else JagoGoldDark,
+                  onClick = { showPaymentInfoDialog = true },
+                  modifier = Modifier.weight(1f),
+                )
+              }
+
+              HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+              // Group 1: Operasional & Warga
+              Text(
+                text = "OPERASIONAL & WARGA",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                XeroAdminRowTile(
+                  icon = Icons.Default.VerifiedUser,
+                  iconBg = JagoGoldSoft,
+                  iconTint = JagoGoldDark,
+                  title = "Persetujuan Akses Warga",
+                  subtitle =
+                    if (pendingAccessRequests.isEmpty()) "Semua permintaan sudah diproses"
+                    else "${pendingAccessRequests.size} warga menunggu verifikasi rumah",
+                  badgeText = if (pendingAccessRequests.isNotEmpty()) "${pendingAccessRequests.size}" else null,
+                  onClick = { showAccessApprovalDialog = true },
+                  testTag = "manage_access_requests_button",
+                )
+                XeroAdminRowTile(
+                  icon = Icons.Default.AccountBalance,
+                  iconBg = Emerald100,
+                  iconTint = Emerald900,
+                  title = "Atur Rekening & QRIS Iuran",
+                  subtitle =
+                    if (paymentInfo.bankName.isNotBlank()) "${paymentInfo.bankName} · ${paymentInfo.accountNumber}"
+                    else if (paymentInfo.hasQris) "QRIS Blok D1 aktif"
+                    else "Tambahkan rekening bank / gambar QRIS",
+                  onClick = { showPaymentInfoDialog = true },
+                  testTag = "manage_payment_info_button",
+                )
+              }
+
+              HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+              // Group 2: Buku Besar & Tarif
+              Text(
+                text = "BUKU BESAR & TARIF",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                XeroAdminRowTile(
+                  icon = Icons.Default.Payments,
+                  iconBg = JagoSkySoft,
+                  iconTint = JagoSky,
+                  title = "Tarif Iuran Bulanan",
+                  subtitle = "Saat ini ${CurrencyFormat.formatRupiah(ledgerConfig.monthlyFee)}/bulan per rumah",
+                  onClick = { showMonthlyFeeDialog = true },
+                  testTag = "edit_monthly_fee_button",
+                )
+                XeroAdminRowTile(
+                  icon = Icons.Default.AccountBalanceWallet,
+                  iconBg = Emerald100,
+                  iconTint = Emerald900,
+                  title = "Saldo Awal $selectedYear & Tarik Tahun Lalu",
+                  subtitle = "Saldo awal: ${CurrencyFormat.formatRupiah(yearSummary.openingBalance)}",
+                  onClick = { showOpeningBalanceDialog = true },
+                  testTag = "edit_opening_balance_button",
+                )
+                XeroAdminRowTile(
+                  icon = Icons.Default.CloudDownload,
+                  iconBg = JagoPurpleSoft,
+                  iconTint = JagoPurple,
+                  title = "Migrasi Data dari Spreadsheet",
+                  subtitle = "Impor rekap CSV, Excel, atau Apps Script",
+                  onClick = onOpenSpreadsheetMigration,
+                  testTag = "spreadsheet_import_button",
+                )
+              }
+
+              HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+              // Group 3: Tata Kelola & Keamanan
+              Text(
+                text = "TATA KELOLA & KEAMANAN",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                XeroAdminRowTile(
+                  icon = Icons.Default.SupervisorAccount,
+                  iconBg = JagoPurpleSoft,
+                  iconTint = JagoPurple,
+                  title = "Bendahara Cadangan & Nama TTD PDF",
+                  subtitle = "TTD: ${ledgerConfig.treasurerName} · ${ledgerConfig.backupTreasurerEmails.size} email cadangan",
+                  onClick = { showTreasurerMgmtDialog = true },
+                  testTag = "manage_treasurer_button",
+                )
+                XeroAdminRowTile(
+                  icon = Icons.Default.Key,
+                  iconBg = MaterialTheme.colorScheme.surfaceVariant,
+                  iconTint = MaterialTheme.colorScheme.onSurface,
+                  title = "Ubah PIN Bendahara",
+                  subtitle = if (ledgerConfig.pinConfigured) "PIN 6 digit aktif" else "Atur PIN 6 digit baru",
+                  onClick = { showPinDialog = true },
+                  testTag = "change_pin_button",
+                )
+              }
+            }
+          }
+        }
+      }
+
       // Pengaturan Tema Tampilan (Ikuti Sistem / Terang / Gelap)
       item {
         Card(
@@ -405,291 +666,212 @@ fun ReportsAccountTab(
         }
       }
 
-    // Pengingat Jatuh Tempo Iuran Bulanan (Tersedia untuk Warga & Bendahara)
-    item {
-      Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(20.dp),
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
-            .testTag("reminder_settings_card"),
-      ) {
-        Column(
-          modifier = Modifier.padding(18.dp),
-          verticalArrangement = Arrangement.spacedBy(10.dp),
+      // Pengingat Jatuh Tempo Iuran Bulanan
+      item {
+        Card(
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          shape = RoundedCornerShape(20.dp),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+              .testTag("reminder_settings_card"),
         ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+          Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             Row(
-              modifier = Modifier.weight(1f),
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-              Icon(
-                imageVector = Icons.Default.NotificationsActive,
-                contentDescription = null,
-                tint = Emerald600,
-              )
-              Column {
-                Text(
-                  text = "Pengingat Iuran Bulanan",
-                  style = MaterialTheme.typography.titleMedium,
-                  color = MaterialTheme.colorScheme.onSurface,
+              Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Default.NotificationsActive,
+                  contentDescription = null,
+                  tint = Emerald600,
                 )
-                Text(
-                  text =
-                    if (reminderSettings.enabled) "Aktif setiap tanggal ${reminderSettings.dayOfMonth} pukul 09.00"
-                    else "Aktifkan pengingat otomatis tiap bulan",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Column {
+                  Text(
+                    text = "Pengingat Iuran Bulanan",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text =
+                      if (reminderSettings.enabled) "Aktif setiap tanggal ${reminderSettings.dayOfMonth} pukul 09.00"
+                      else "Aktifkan pengingat otomatis tiap bulan",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+              Switch(
+                checked = reminderSettings.enabled,
+                onCheckedChange = { checked -> enableReminderFlow(checked, reminderSettings.dayOfMonth) },
+                modifier = Modifier.testTag("reminder_toggle_switch"),
+              )
+            }
+
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              listOf(1, 5, 10, 15).forEach { dayOption ->
+                FilterChip(
+                  selected = reminderSettings.dayOfMonth == dayOption,
+                  onClick = {
+                    if (reminderSettings.enabled) {
+                      enableReminderFlow(true, dayOption)
+                    } else {
+                      reminderSettings = reminderSettings.copy(dayOfMonth = dayOption)
+                    }
+                  },
+                  label = { Text("Tgl $dayOption") },
                 )
               }
             }
-            Switch(
-              checked = reminderSettings.enabled,
-              onCheckedChange = { checked -> enableReminderFlow(checked, reminderSettings.dayOfMonth) },
-              modifier = Modifier.testTag("reminder_toggle_switch"),
-            )
-          }
 
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            listOf(1, 5, 10, 15).forEach { dayOption ->
-              FilterChip(
-                selected = reminderSettings.dayOfMonth == dayOption,
+            if (reminderSettings.enabled) {
+              TextButton(
                 onClick = {
-                  if (reminderSettings.enabled) {
-                    enableReminderFlow(true, dayOption)
-                  } else {
-                    reminderSettings = reminderSettings.copy(dayOfMonth = dayOption)
-                  }
+                  DuesReminderScheduler.showReminderNotification(context, houseLabel)
+                  Toast.makeText(context, "Notifikasi uji coba dikirim.", Toast.LENGTH_SHORT).show()
                 },
-                label = { Text("Tgl $dayOption") },
-              )
-            }
-          }
-
-          if (reminderSettings.enabled) {
-            TextButton(
-              onClick = {
-                DuesReminderScheduler.showReminderNotification(context, houseLabel)
-                Toast.makeText(context, "Notifikasi uji coba dikirim.", Toast.LENGTH_SHORT).show()
-              },
-              contentPadding = PaddingValues(0.dp),
-            ) {
-              Text("Uji Notifikasi Pengingat Sekarang")
+                contentPadding = PaddingValues(0.dp),
+              ) {
+                Text("Uji Notifikasi Pengingat Sekarang")
+              }
             }
           }
         }
       }
-    }
 
-    // Role & Bendahara controls
-    item {
-      Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(20.dp),
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
-      ) {
-        Column(
-          modifier = Modifier.padding(18.dp),
-          verticalArrangement = Arrangement.spacedBy(10.dp),
+      // Akun & Privasi
+      item {
+        Card(
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          shape = RoundedCornerShape(20.dp),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
         ) {
-          Text(
-            text = "Akun & Peran Akses",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-
-          Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth(),
+          Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              val roleLabel =
-                when (sessionRole) {
-                  is SessionRole.Bendahara -> "Bendahara (Akses Edit & Tambah)"
-                  is SessionRole.Warga -> "Warga ${sessionRole.houseId} · ${sessionRole.residentName} (Terverifikasi)"
-                  SessionRole.Unselected -> "Belum Dipilih"
-                }
-              Text(
-                text = roleLabel,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-              if (userEmail != null) {
-                Text(
-                  text = "Verifikasi Google: $userEmail",
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-            }
-          }
+            Text(
+              text = "Akun & Peran Akses",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
 
-          if (canSwitchRole) {
-            OutlinedButton(
-              onClick = onSwitchRoleOrHouse,
-              shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("switch_house_or_role_button"),
-            ) {
-              Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(8.dp))
-              Text("Ganti Mode / Pratinjau Warga")
-            }
-          } else if (sessionRole is SessionRole.Warga) {
             Surface(
-              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+              color = MaterialTheme.colorScheme.surfaceVariant,
               shape = RoundedCornerShape(12.dp),
               modifier = Modifier.fillMaxWidth(),
             ) {
-              Row(
-                modifier = Modifier.padding(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Icon(
-                  imageVector = Icons.Default.Lock,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(18.dp),
-                )
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val roleLabel =
+                  when (sessionRole) {
+                    is SessionRole.Bendahara -> "Bendahara (Akses Edit & Tambah)"
+                    is SessionRole.Warga -> "Warga ${sessionRole.houseId} · ${sessionRole.residentName} (Terverifikasi)"
+                    SessionRole.Unselected -> "Belum Dipilih"
+                  }
                 Text(
-                  text = "Rumah ${sessionRole.houseId} terverifikasi dan terkunci ke email Google ini. Hubungi Bendahara jika pindah rumah atau ganti email.",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                  text = roleLabel,
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
                 )
+                if (userEmail != null) {
+                  Text(
+                    text = "Verifikasi Google: $userEmail",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
               }
             }
-          }
 
-          if (isBendahara) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Text(
-              text = "Pengaturan Bendahara",
-              style = MaterialTheme.typography.labelLarge,
-              color = MaterialTheme.colorScheme.primary,
-            )
-
-            OutlinedButton(
-              onClick = { showAccessApprovalDialog = true },
-              shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("manage_access_requests_button"),
-            ) {
-              Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(8.dp))
-              Text("Persetujuan Akses Warga (${pendingAccessRequests.size})")
+            if (canSwitchRole) {
+              OutlinedButton(
+                onClick = onSwitchRoleOrHouse,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("switch_house_or_role_button"),
+              ) {
+                Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Ganti Mode / Pratinjau Warga")
+              }
+            } else if (sessionRole is SessionRole.Warga) {
+              Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Row(
+                  modifier = Modifier.padding(12.dp),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Text(
+                    text = "Rumah ${sessionRole.houseId} terverifikasi dan terkunci ke email Google ini. Hubungi Bendahara jika pindah rumah atau ganti email.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                  )
+                }
+              }
             }
 
             OutlinedButton(
-              onClick = onOpenSpreadsheetMigration,
+              onClick = { showPrivacyDialog = true },
               shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("spreadsheet_import_button"),
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("privacy_policy_button"),
             ) {
-              Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+              Icon(Icons.Default.PrivacyTip, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.width(8.dp))
-              Text("Migrasi Data dari Spreadsheet")
+              Text("Kebijakan Privasi & Keamanan Data")
             }
 
             OutlinedButton(
-              onClick = { showPaymentInfoDialog = true },
+              onClick = onSignOutGoogle,
               shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("manage_payment_info_button"),
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sign_out_google_button"),
             ) {
-              Icon(Icons.Default.AccountBalance, contentDescription = null, modifier = Modifier.size(18.dp))
+              Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.width(8.dp))
-              Text("Atur Rekening & QRIS Iuran")
+              Text("Keluar Akun Google")
             }
 
             OutlinedButton(
-              onClick = { showMonthlyFeeDialog = true },
+              onClick = { showDeleteAccountDialog = true },
               shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("edit_monthly_fee_button"),
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("delete_account_button"),
             ) {
-              Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+              Icon(
+                Icons.Default.DeleteForever,
+                contentDescription = null,
+                tint = Coral600,
+                modifier = Modifier.size(18.dp),
+              )
               Spacer(Modifier.width(8.dp))
-              Text("Ubah Tarif Iuran (${CurrencyFormat.formatCompactRupiah(ledgerConfig.monthlyFee)}/bln)")
+              Text("Hapus Akun & Data Pribadi", color = Coral600)
             }
-
-            OutlinedButton(
-              onClick = { showOpeningBalanceDialog = true },
-              shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("edit_opening_balance_button"),
-            ) {
-              Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(8.dp))
-              Text("Saldo Awal $selectedYear / Tarik Tahun Lalu")
-            }
-
-            OutlinedButton(
-              onClick = { showTreasurerMgmtDialog = true },
-              shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("manage_treasurer_button"),
-            ) {
-              Icon(Icons.Default.SupervisorAccount, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(8.dp))
-              Text("Bendahara Cadangan & Nama TTD PDF")
-            }
-
-            OutlinedButton(
-              onClick = { showPinDialog = true },
-              shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("change_pin_button"),
-            ) {
-              Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(8.dp))
-              Text("Ubah PIN Bendahara")
-            }
-          }
-
-          OutlinedButton(
-            onClick = { showPrivacyDialog = true },
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("privacy_policy_button"),
-          ) {
-            Icon(Icons.Default.PrivacyTip, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Kebijakan Privasi & Keamanan Data")
-          }
-
-          OutlinedButton(
-            onClick = onSignOutGoogle,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sign_out_google_button"),
-          ) {
-            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Keluar Akun Google")
-          }
-
-          OutlinedButton(
-            onClick = { showDeleteAccountDialog = true },
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("delete_account_button"),
-          ) {
-            Icon(
-              Icons.Default.DeleteForever,
-              contentDescription = null,
-              tint = Coral600,
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text("Hapus Akun & Data Pribadi", color = Coral600)
           }
         }
       }
-    }
 
       item {
         AppVersionCard(
@@ -1076,10 +1258,123 @@ fun ReportsAccountTab(
 }
 
 @Composable
+private fun XeroQueueTile(
+  title: String,
+  value: String,
+  highlightBg: Color,
+  highlightFg: Color,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    color = highlightBg,
+    shape = RoundedCornerShape(14.dp),
+    modifier = modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick),
+  ) {
+    Column(
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.labelSmall,
+        color = highlightFg.copy(alpha = 0.85f),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Text(
+        text = value,
+        style = BankingNumberStyle.copy(fontSize = 13.sp),
+        color = highlightFg,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@Composable
+private fun XeroAdminRowTile(
+  icon: ImageVector,
+  iconBg: Color,
+  iconTint: Color,
+  title: String,
+  subtitle: String,
+  badgeText: String? = null,
+  testTag: String,
+  onClick: () -> Unit,
+) {
+  Surface(
+    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+    shape = RoundedCornerShape(14.dp),
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(14.dp))
+        .clickable(onClick = onClick)
+        .testTag(testTag),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Surface(
+        color = iconBg,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.size(36.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(19.dp),
+          )
+        }
+      }
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      if (badgeText != null) {
+        Surface(color = JagoGoldSoft, shape = RoundedCornerShape(50)) {
+          Text(
+            text = badgeText,
+            style = BankingNumberStyle.copy(fontSize = 11.sp),
+            color = JagoGoldDark,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+          )
+        }
+      }
+      Icon(
+        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(18.dp),
+      )
+    }
+  }
+}
+
+@Composable
 private fun ReportMetricRow(
   label: String,
   value: Long,
-  valueColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
+  valueColor: Color = MaterialTheme.colorScheme.onSurface,
   suffix: String = "",
   formatAsMoney: Boolean = true,
 ) {
