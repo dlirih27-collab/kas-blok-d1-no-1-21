@@ -16,12 +16,17 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -129,7 +134,11 @@ fun CompactAppHeader(
     modifier = modifier.fillMaxWidth().testTag("compact_app_header"),
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+          .padding(horizontal = 16.dp, vertical = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -837,13 +846,15 @@ fun MonarchSummaryWidgetsRow(
         val netText =
           when {
             balanceHidden -> "Rp •••••"
-            netCashflow > 0L -> "+${CurrencyFormat.formatCompactRupiah(netCashflow)}"
-            else -> CurrencyFormat.formatCompactRupiah(netCashflow)
+            netCashflow > 0L -> "+${CurrencyFormat.formatRupiah(netCashflow)}"
+            else -> CurrencyFormat.formatRupiah(netCashflow)
           }
         Text(
           text = netText,
-          style = BankingNumberStyle.copy(fontSize = 16.sp),
+          style = BankingNumberStyle.copy(fontSize = 15.sp),
           color = if (netCashflow >= 0L) Emerald600 else Coral600,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
         Box(
           modifier =
