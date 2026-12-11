@@ -7,6 +7,7 @@ import {
   ImageCompression,
   PinSecurity
 } from "./directory.js";
+import { icon } from "./icons.js";
 import {
   computeYearlyBalance,
   isUserAuthorizedTreasurer,
@@ -14,12 +15,15 @@ import {
   TreasuryRepo,
   WebAuthService
 } from "./repository.js";
+import { exportTransactionsCsv, getFilteredSortedTransactions } from "./tables.js";
 import {
   renderAccessApprovalModal,
   renderAnnouncementModal,
+  renderConfirmModal,
   renderEditPaymentModal,
   renderHouseDetailModal,
   renderInstallAppModal,
+  renderNotificationsModal,
   renderPeriodPickerModal,
   renderPrivacyPolicyModal,
   renderQrisModal,
@@ -36,34 +40,50 @@ import {
 
 const now = new Date();
 const THEME_KEY = "kas_blok_d1_web_theme";
+const SIDEBAR_KEY = "kas_blok_d1_sidebar_collapsed";
 
 const state = {
-  user: undefined, // undefined = checking auth, null = logged out, object = logged in
+  user: undefined,
   authBusy: false,
   authError: null,
-  accessStatus: "loading", // loading | pending_approval | granted | error
+  accessStatus: "loading",
   bootstrapError: null,
   ledgerConfig: null,
   yearSummary: null,
   monthDoc: null,
+  yearTransactions: null,
+  yearTransactionsLoading: false,
   qrisBase64: null,
   announcements: [],
   tenantHistory: [],
   myAccessRequest: null,
   pendingAccessRequests: [],
-  sessionRole: null, // null | { kind: "warga", houseId, residentName } | { kind: "bendahara" }
+  sessionRole: null,
   selectedYear: Math.min(2030, Math.max(2024, now.getFullYear())),
   selectedMonth: now.getMonth() + 1,
-  activeTab: 0,
-  reportsSubTab: 0,
+  periodScope: "MONTHLY", // MONTHLY | ANNUAL
+  activePage: "dashboard", // dashboard | keuangan | transaksi | warga | iuran | laporan | pengaturan
+  sidebarCollapsed: localStorage.getItem(SIDEBAR_KEY) === "1",
+  mobileDrawerOpen: false,
+  profileMenuOpen: false,
   balanceHidden: false,
-  chartMode: "BAR",
   donutMode: "EXPENSE",
   duesViewMode: "LIST",
   duesFilter: "ALL",
   duesSearch: "",
   txFilterType: "ALL",
+  txFilterCategory: "ALL",
   txSearch: "",
+  txSortBy: "date",
+  txSortDir: "desc",
+  txPage: 1,
+  txPageSize: 10,
+  resSearch: "",
+  resFilterAccount: "ALL",
+  resSortBy: "id",
+  resSortDir: "asc",
+  resPage: 1,
+  resPageSize: 10,
   loginTab: "bendahara",
   loginSearch: "",
   pinError: null,
@@ -96,13 +116,13 @@ function applyTheme() {
   const dark = state.themeMode === "DARK" || (state.themeMode === "SYSTEM" && prefersDark);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", dark ? "#0D1017" : "#F5F6FA");
+  if (meta) meta.setAttribute("content", dark ? "#0B1120" : "#F8FAFC");
 }
 
 function showToast(msg, isError = false) {
   const el = document.getElementById("toastHost");
   if (!el) return;
-  el.textContent = msg;
+  el.innerHTML = `${icon(isError ? "alert-triangle" : "check-circle", "", 16)} <span>${escapeHtml(msg)}</span>`;
   el.className = `toast-host is-visible ${isError ? "is-error" : ""}`;
   clearTimeout(showToast._timer);
   showToast._timer = setTimeout(() => {
@@ -132,11 +152,15 @@ function render() {
 
   if (state.user === undefined) {
     root.innerHTML = `
-      <div class="auth-backdrop">
+      <div class="auth-page">
         <div class="card center-loader">
           <img src="./assets/logo_blok_d1.png" alt="Logo" class="avatar-56" />
           <div class="h3-title">Memuat Kas Blok D1...</div>
           <div class="muted-sub">Menghubungkan ke server Firestore</div>
+          <div class="skeleton-stack w-full" style="margin-top:8px">
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+          </div>
         </div>
       </div>
     `;
@@ -150,10 +174,15 @@ function render() {
 
   if (state.accessStatus === "loading") {
     root.innerHTML = `
-      <div class="page-center">
-        <div class="card center-loader">
+      <div class="onboarding-wrap">
+        <div class="card stack-12">
           <div class="h3-title">Memeriksa Akses Warga...</div>
           <div class="muted-sub">${escapeHtml(state.user.email || "")}</div>
+          <div class="skeleton-stack">
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+          </div>
         </div>
       </div>
     `;
@@ -162,12 +191,17 @@ function render() {
 
   if (state.accessStatus === "error") {
     root.innerHTML = `
-      <div class="page-center">
+      <div class="onboarding-wrap">
         <div class="card stack-12">
-          <div class="h3-title text-coral">Gagal Terhubung ke Server</div>
-          <div class="body-muted">${escapeHtml(state.bootstrapError || "Periksa koneksi internet Anda.")}</div>
+          <div class="row-gap-10">
+            <span class="icon-badge is-danger">${icon("alert-triangle", "", 18)}</span>
+            <div>
+              <div class="h3-title text-danger">Gagal Terhubung ke Server</div>
+              <div class="body-muted">${escapeHtml(state.bootstrapError || "Periksa koneksi internet Anda.")}</div>
+            </div>
+          </div>
           <div class="row-gap-8">
-            <button type="button" class="btn btn-primary" data-action="retry-bootstrap">Coba Lagi</button>
+            <button type="button" class="btn btn-primary" data-action="retry-bootstrap">${icon("refresh-cw", "", 15)} Coba Lagi</button>
             <button type="button" class="btn btn-outline" data-action="signout">Keluar</button>
           </div>
         </div>
@@ -189,6 +223,20 @@ function render() {
   root.innerHTML = renderMainShellView(state);
   const printRoot = document.getElementById("printReportRoot");
   if (printRoot) printRoot.innerHTML = renderPrintReportHtml(state);
+}
+
+async function refreshYearTransactionsIfNeeded() {
+  if (state.periodScope !== "ANNUAL" || state.accessStatus !== "granted") return;
+  state.yearTransactionsLoading = true;
+  render();
+  try {
+    state.yearTransactions = await TreasuryRepo.fetchYearTransactions(state.selectedYear);
+  } catch (err) {
+    showToast(err?.message || "Gagal memuat transaksi tahunan.", true);
+  } finally {
+    state.yearTransactionsLoading = false;
+    render();
+  }
 }
 
 function subscribePeriodListeners() {
@@ -217,6 +265,9 @@ function subscribePeriodListeners() {
       (err) => showToast(err.message, true)
     )
   );
+  if (state.periodScope === "ANNUAL") {
+    refreshYearTransactionsIfNeeded();
+  }
 }
 
 async function resolveGithubApkOnce() {
@@ -226,7 +277,7 @@ async function resolveGithubApkOnce() {
   try {
     state.githubRelease = await GithubReleaseHelper.fetchLatestRelease(repo);
   } catch {
-    // Ignore optional GitHub release fetch error
+    // Optional GitHub release fetch
   }
 }
 
@@ -280,6 +331,7 @@ async function bootstrapUserSession(user) {
   clearAllUnsubs();
   state.sessionRole = null;
   state.ledgerConfig = null;
+  state.yearTransactions = null;
   state.accessStatus = "loading";
   state.bootstrapError = null;
   render();
@@ -383,9 +435,46 @@ function openInstallModal() {
   );
 }
 
-// Event delegation for clicks & forms
+function findTxById(txId) {
+  const activeList =
+    state.periodScope === "ANNUAL" && Array.isArray(state.yearTransactions)
+      ? state.yearTransactions
+      : state.monthDoc?.transactions || [];
+  return activeList.find((t) => t.txId === txId) || (state.monthDoc?.transactions || []).find((t) => t.txId === txId);
+}
+
+function isTreasurerSessionActive() {
+  return (
+    state.sessionRole?.kind === "bendahara" &&
+    isUserAuthorizedTreasurer(state.ledgerConfig, state.user?.uid, state.user?.email)
+  );
+}
+
+// Keyboard shortcuts (Escape closes modals/dropdowns)
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    closeModal();
+    if (state.profileMenuOpen || state.mobileDrawerOpen) {
+      state.profileMenuOpen = false;
+      state.mobileDrawerOpen = false;
+      render();
+    }
+  }
+});
+
+// Delegated click handler
 document.addEventListener("click", async (e) => {
   const target = e.target.closest("[data-action]");
+
+  // Close profile dropdown on outside click
+  if (state.profileMenuOpen && !e.target.closest(".profile-menu-wrap")) {
+    state.profileMenuOpen = false;
+    if (!target) {
+      render();
+      return;
+    }
+  }
+
   if (!target) return;
   const action = target.dataset.action;
 
@@ -393,6 +482,62 @@ document.addEventListener("click", async (e) => {
     if (action === "backdrop-close" && e.target !== target) return;
     if (action === "close-modal" || action === "backdrop-close") {
       closeModal();
+      return;
+    }
+
+    if (action === "toggle-sidebar") {
+      state.sidebarCollapsed = !state.sidebarCollapsed;
+      localStorage.setItem(SIDEBAR_KEY, state.sidebarCollapsed ? "1" : "0");
+      render();
+      return;
+    }
+
+    if (action === "open-mobile-drawer") {
+      state.mobileDrawerOpen = true;
+      render();
+      return;
+    }
+
+    if (action === "close-mobile-drawer") {
+      state.mobileDrawerOpen = false;
+      render();
+      return;
+    }
+
+    if (action === "toggle-profile-menu") {
+      state.profileMenuOpen = !state.profileMenuOpen;
+      render();
+      return;
+    }
+
+    if (action === "goto-page") {
+      state.activePage = target.dataset.page || "dashboard";
+      state.mobileDrawerOpen = false;
+      state.profileMenuOpen = false;
+      render();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+
+    if (action === "open-notifications") {
+      openModal(
+        renderNotificationsModal({
+          pendingAccessRequests: state.pendingAccessRequests || [],
+          announcements: state.announcements || [],
+          isBendahara: isTreasurerSessionActive()
+        })
+      );
+      return;
+    }
+
+    if (action === "set-period-scope") {
+      state.periodScope = target.dataset.scope === "ANNUAL" ? "ANNUAL" : "MONTHLY";
+      state.txPage = 1;
+      if (state.periodScope === "ANNUAL") {
+        await refreshYearTransactionsIfNeeded();
+      } else {
+        render();
+      }
       return;
     }
 
@@ -415,6 +560,7 @@ document.addEventListener("click", async (e) => {
     }
 
     if (action === "signout") {
+      state.profileMenuOpen = false;
       closeModal();
       await WebAuthService.signOutGoogle();
       return;
@@ -426,6 +572,8 @@ document.addEventListener("click", async (e) => {
     }
 
     if (action === "open-install-modal") {
+      state.profileMenuOpen = false;
+      state.mobileDrawerOpen = false;
       openInstallModal();
       return;
     }
@@ -466,9 +614,22 @@ document.addEventListener("click", async (e) => {
       return;
     }
 
-    if (action === "cancel-access-req") {
+    if (action === "confirm-cancel-access") {
+      openModal(
+        renderConfirmModal({
+          title: "Batalkan Pengajuan Akses?",
+          message: "Permintaan akses rumah Anda yang sedang menunggu peninjauan akan dihapus.",
+          confirmLabel: "Ya, Batalkan",
+          confirmAction: "cancel-access-confirmed"
+        })
+      );
+      return;
+    }
+
+    if (action === "cancel-access-confirmed") {
       await TreasuryRepo.cancelMyAccessRequest();
       state.editingAccessRequest = false;
+      closeModal();
       showToast("Permintaan akses dibatalkan.");
       return;
     }
@@ -495,32 +656,15 @@ document.addEventListener("click", async (e) => {
       const houseId = target.dataset.house;
       const residentName = target.dataset.name;
       state.sessionRole = { kind: "warga", houseId, residentName };
+      state.activePage = "dashboard";
       await TreasuryRepo.saveUserSessionProfile("warga", houseId);
       render();
       return;
     }
 
     if (action === "switch-role") {
+      state.profileMenuOpen = false;
       state.sessionRole = null;
-      render();
-      return;
-    }
-
-    if (action === "goto-tab") {
-      state.activeTab = Number(target.dataset.arg || 0);
-      render();
-      return;
-    }
-
-    if (action === "open-admin") {
-      state.activeTab = 3;
-      state.reportsSubTab = 1;
-      render();
-      return;
-    }
-
-    if (action === "reports-subtab") {
-      state.reportsSubTab = Number(target.dataset.sub || 0);
       render();
       return;
     }
@@ -535,12 +679,6 @@ document.addEventListener("click", async (e) => {
 
     if (action === "toggle-balance-eye") {
       state.balanceHidden = !state.balanceHidden;
-      render();
-      return;
-    }
-
-    if (action === "chart-mode") {
-      state.chartMode = target.dataset.mode;
       render();
       return;
     }
@@ -563,9 +701,62 @@ document.addEventListener("click", async (e) => {
       return;
     }
 
-    if (action === "tx-filter") {
-      state.txFilterType = target.dataset.type;
+    if (action === "tx-sort") {
+      const col = target.dataset.col;
+      if (state.txSortBy === col) {
+        state.txSortDir = state.txSortDir === "asc" ? "desc" : "asc";
+      } else {
+        state.txSortBy = col;
+        state.txSortDir = col === "amount" || col === "date" ? "desc" : "asc";
+      }
+      state.txPage = 1;
       render();
+      return;
+    }
+
+    if (action === "tx-page") {
+      state.txPage = Math.max(1, Number(target.dataset.page || 1));
+      render();
+      return;
+    }
+
+    if (action === "res-sort") {
+      const col = target.dataset.col;
+      if (state.resSortBy === col) {
+        state.resSortDir = state.resSortDir === "asc" ? "desc" : "asc";
+      } else {
+        state.resSortBy = col;
+        state.resSortDir = col === "paidMonths" ? "desc" : "asc";
+      }
+      state.resPage = 1;
+      render();
+      return;
+    }
+
+    if (action === "res-page") {
+      state.resPage = Math.max(1, Number(target.dataset.page || 1));
+      render();
+      return;
+    }
+
+    if (action === "export-tx-csv") {
+      const baseTxs =
+        state.periodScope === "ANNUAL" && Array.isArray(state.yearTransactions)
+          ? state.yearTransactions
+          : state.monthDoc?.transactions || [];
+      const filtered = getFilteredSortedTransactions(baseTxs, {
+        filterType: state.txFilterType,
+        filterCategory: state.txFilterCategory,
+        search: state.txSearch,
+        sortBy: state.txSortBy,
+        sortDir: state.txSortDir
+      });
+      const label =
+        state.periodScope === "ANNUAL"
+          ? `${state.selectedYear}`
+          : `${state.selectedYear}-${String(state.selectedMonth).padStart(2, "0")}`;
+      exportTransactionsCsv(filtered, `kas-blok-d1-${label}.csv`);
+      showToast(`Diekspor ${filtered.length} transaksi ke CSV.`);
       return;
     }
 
@@ -587,8 +778,10 @@ document.addEventListener("click", async (e) => {
         m = 1;
         y = Math.min(2030, y + 1);
       }
+      const yearChanged = y !== state.selectedYear;
       state.selectedYear = y;
       state.selectedMonth = m;
+      if (yearChanged) state.yearTransactions = null;
       subscribePeriodListeners();
       render();
       return;
@@ -600,7 +793,9 @@ document.addEventListener("click", async (e) => {
     }
 
     if (action === "modal-pick-year") {
-      state.selectedYear = Number(target.dataset.year);
+      const nextY = Number(target.dataset.year);
+      if (nextY !== state.selectedYear) state.yearTransactions = null;
+      state.selectedYear = nextY;
       subscribePeriodListeners();
       openModal(renderPeriodPickerModal(state.selectedYear, state.selectedMonth));
       render();
@@ -665,13 +860,14 @@ document.addEventListener("click", async (e) => {
           paymentInfo: state.ledgerConfig?.paymentInfo || {},
           qrisBase64: state.qrisBase64,
           monthlyFee: Number(state.ledgerConfig?.monthlyFee || 10000),
-          isBendahara: state.sessionRole?.kind === "bendahara"
+          isBendahara: isTreasurerSessionActive()
         })
       );
       return;
     }
 
     if (action === "open-edit-payment") {
+      if (!isTreasurerSessionActive()) return;
       openModal(
         renderEditPaymentModal(state.ledgerConfig?.paymentInfo || {}, Boolean(state.qrisBase64))
       );
@@ -679,10 +875,25 @@ document.addEventListener("click", async (e) => {
     }
 
     if (action === "open-add-tx") {
+      if (!isTreasurerSessionActive()) return;
       openModal(
         renderTransactionFormModal({
           existingTx: null,
           selectedMonth: state.selectedMonth,
+          selectedYear: state.selectedYear
+        })
+      );
+      return;
+    }
+
+    if (action === "edit-tx") {
+      if (!isTreasurerSessionActive()) return;
+      const tx = findTxById(target.dataset.txid);
+      if (!tx) return;
+      openModal(
+        renderTransactionFormModal({
+          existingTx: tx,
+          selectedMonth: tx._month || state.selectedMonth,
           selectedYear: state.selectedYear
         })
       );
@@ -723,7 +934,7 @@ document.addEventListener("click", async (e) => {
       if (b64) {
         openModal(`
           <div class="modal-card">
-            <div class="modal-head"><h3>Foto Bukti / Struk</h3><button type="button" class="icon-btn" data-action="close-modal">✕</button></div>
+            <div class="modal-head"><h3>Foto Bukti / Struk</h3><button type="button" class="icon-btn-sm" data-action="close-modal">${icon("x", "", 16)}</button></div>
             <div class="qris-preview-box"><img src="data:image/jpeg;base64,${b64}" alt="Struk" /></div>
           </div>
         `);
@@ -734,26 +945,25 @@ document.addEventListener("click", async (e) => {
     }
 
     if (action === "click-tx") {
-      const txId = target.dataset.txid;
-      const tx = (state.monthDoc?.transactions || []).find((t) => t.txId === txId);
+      const tx = findTxById(target.dataset.txid);
       if (!tx) return;
-      if (tx.hasReceipt && (state.sessionRole?.kind !== "bendahara" || tx.type === "DUES")) {
+      if (tx.hasReceipt && (!isTreasurerSessionActive() || tx.type === "DUES")) {
         const b64 = await TreasuryRepo.fetchReceiptImage(tx.txId);
         if (b64) {
           openModal(`
             <div class="modal-card">
-              <div class="modal-head"><h3>Foto Bukti / Struk</h3><button type="button" class="icon-btn" data-action="close-modal">✕</button></div>
+              <div class="modal-head"><h3>Foto Bukti / Struk</h3><button type="button" class="icon-btn-sm" data-action="close-modal">${icon("x", "", 16)}</button></div>
               <div class="qris-preview-box"><img src="data:image/jpeg;base64,${b64}" alt="Struk" /></div>
             </div>
           `);
           return;
         }
       }
-      if (state.sessionRole?.kind === "bendahara" && tx.type !== "DUES") {
+      if (isTreasurerSessionActive() && tx.type !== "DUES") {
         openModal(
           renderTransactionFormModal({
             existingTx: tx,
-            selectedMonth: state.selectedMonth,
+            selectedMonth: tx._month || state.selectedMonth,
             selectedYear: state.selectedYear
           })
         );
@@ -766,7 +976,7 @@ document.addEventListener("click", async (e) => {
             tenantHistory: state.tenantHistory,
             selectedYear: state.selectedYear,
             selectedMonth: state.selectedMonth,
-            isBendahara: state.sessionRole?.kind === "bendahara",
+            isBendahara: isTreasurerSessionActive(),
             currentUserId: state.user?.uid
           })
         );
@@ -774,21 +984,41 @@ document.addEventListener("click", async (e) => {
       return;
     }
 
-    if (action === "delete-tx") {
+    if (action === "confirm-delete-tx") {
+      if (!isTreasurerSessionActive()) return;
       const txId = target.dataset.txid;
+      const txMonth = target.dataset.month || state.selectedMonth;
+      openModal(
+        renderConfirmModal({
+          title: "Hapus Transaksi Kas?",
+          message: "Transaksi yang dihapus akan mengurangi/mengembalikan saldo kas tahunan secara otomatis.",
+          confirmLabel: "Ya, Hapus Transaksi",
+          confirmAction: "delete-tx-confirmed",
+          dataAttrs: `data-txid="${escapeHtml(txId)}" data-month="${escapeHtml(txMonth)}"`
+        })
+      );
+      return;
+    }
+
+    if (action === "delete-tx-confirmed") {
+      if (!isTreasurerSessionActive()) return;
+      const txId = target.dataset.txid;
+      const txMonth = Number(target.dataset.month || state.selectedMonth);
       await TreasuryRepo.updateOrDeleteCashTransaction({
         year: state.selectedYear,
-        month: state.selectedMonth,
+        month: txMonth,
         txId,
         updatedTx: null
       });
       closeModal();
-      showToast("Transaksi dihapus.");
+      showToast("Transaksi kas berhasil dihapus.");
+      await refreshYearTransactionsIfNeeded();
       return;
     }
 
     if (action === "quick-toggle-dues" || action === "toggle-dues-single" || action === "matrix-toggle") {
       e.stopPropagation();
+      if (!isTreasurerSessionActive()) return;
       const houseId = target.dataset.house;
       const markPaid = target.dataset.mark === "1";
       const targetMonth = Number(target.dataset.month || state.selectedMonth);
@@ -805,7 +1035,8 @@ document.addEventListener("click", async (e) => {
         markPaid,
         Number(state.ledgerConfig?.monthlyFee || 10000)
       );
-      showToast(`${houseId} ditandai ${markPaid ? "Lunas" : "Belum"}.`);
+      showToast(`${houseId} ditandai ${markPaid ? "Sudah Bayar" : "Belum Bayar"}.`);
+      await refreshYearTransactionsIfNeeded();
       if (action === "toggle-dues-single") {
         openModal(
           renderHouseDetailModal({
@@ -833,26 +1064,44 @@ document.addEventListener("click", async (e) => {
           tenantHistory: state.tenantHistory,
           selectedYear: state.selectedYear,
           selectedMonth: state.selectedMonth,
-          isBendahara: state.sessionRole?.kind === "bendahara",
+          isBendahara: isTreasurerSessionActive(),
           currentUserId: state.user?.uid
         })
       );
       return;
     }
 
-    if (action === "delete-tenant-history") {
+    if (action === "confirm-delete-tenant") {
+      if (!isTreasurerSessionActive()) return;
+      const id = target.dataset.id;
+      openModal(
+        renderConfirmModal({
+          title: "Hapus Arsip Penghuni?",
+          message: "Catatan riwayat penghuni lama ini akan dihapus permanen.",
+          confirmLabel: "Ya, Hapus Arsip",
+          confirmAction: "delete-tenant-confirmed",
+          dataAttrs: `data-id="${escapeHtml(id)}"`
+        })
+      );
+      return;
+    }
+
+    if (action === "delete-tenant-confirmed") {
+      if (!isTreasurerSessionActive()) return;
       await TreasuryRepo.deleteTenantHistoryRecord(target.dataset.id);
-      showToast("Riwayat penghuni dihapus.");
       closeModal();
+      showToast("Riwayat penghuni dihapus.");
       return;
     }
 
     if (action === "open-approvals") {
+      if (!isTreasurerSessionActive()) return;
       openModal(renderAccessApprovalModal(state.pendingAccessRequests));
       return;
     }
 
     if (action === "approve-req") {
+      if (!isTreasurerSessionActive()) return;
       const uid = target.dataset.uid;
       const req = state.pendingAccessRequests.find((r) => (r.userId || r.id) === uid);
       if (!req) return;
@@ -865,6 +1114,7 @@ document.addEventListener("click", async (e) => {
     }
 
     if (action === "reject-req") {
+      if (!isTreasurerSessionActive()) return;
       const uid = target.dataset.uid;
       const req = state.pendingAccessRequests.find((r) => (r.userId || r.id) === uid);
       if (!req) return;
@@ -875,23 +1125,43 @@ document.addEventListener("click", async (e) => {
     }
 
     if (action === "new-ann") {
+      if (!isTreasurerSessionActive()) return;
       openModal(renderAnnouncementModal(null));
       return;
     }
 
     if (action === "edit-ann") {
+      if (!isTreasurerSessionActive()) return;
       const ann = state.announcements.find((a) => (a.id || a.docId) === target.dataset.id);
       if (ann) openModal(renderAnnouncementModal(ann));
       return;
     }
 
-    if (action === "del-ann") {
+    if (action === "confirm-del-ann") {
+      if (!isTreasurerSessionActive()) return;
+      const id = target.dataset.id;
+      openModal(
+        renderConfirmModal({
+          title: "Hapus Pengumuman?",
+          message: "Pengumuman ini akan dihapus dari papan informasi semua warga.",
+          confirmLabel: "Ya, Hapus",
+          confirmAction: "del-ann-confirmed",
+          dataAttrs: `data-id="${escapeHtml(id)}"`
+        })
+      );
+      return;
+    }
+
+    if (action === "del-ann-confirmed") {
+      if (!isTreasurerSessionActive()) return;
       await TreasuryRepo.deleteAnnouncement(target.dataset.id);
+      closeModal();
       showToast("Pengumuman dihapus.");
       return;
     }
 
     if (action === "sync-directory") {
+      if (!isTreasurerSessionActive()) return;
       const plan = await TreasuryRepo.syncDefaultDirectoryToCloud();
       showToast(
         plan.changedHousesCount === 0
@@ -902,11 +1172,13 @@ document.addEventListener("click", async (e) => {
     }
 
     if (action === "open-simple-modal") {
+      if (!isTreasurerSessionActive()) return;
       openModal(renderSimpleTreasurerModals(target.dataset.modal, state));
       return;
     }
 
     if (action === "fetch-prev-balance") {
+      if (!isTreasurerSessionActive()) return;
       const prev = await TreasuryRepo.fetchPreviousYearEndingBalance(state.selectedYear);
       if (prev === null) {
         showToast(`Data tahun ${state.selectedYear - 1} belum tersedia.`, true);
@@ -920,35 +1192,57 @@ document.addEventListener("click", async (e) => {
   }
 });
 
-// Live search inputs without losing focus
+// Live search inputs preserving cursor position
 document.addEventListener("input", (e) => {
-  if (e.target.id === "duesSearchInput") {
-    state.duesSearch = e.target.value;
+  const id = e.target.id;
+  if (id === "duesSearchInput" || id === "txSearchInput" || id === "loginSearchInput" || id === "resSearchInput") {
     const pos = e.target.selectionStart;
+    if (id === "duesSearchInput") state.duesSearch = e.target.value;
+    else if (id === "txSearchInput") {
+      state.txSearch = e.target.value;
+      state.txPage = 1;
+    } else if (id === "resSearchInput") {
+      state.resSearch = e.target.value;
+      state.resPage = 1;
+    } else if (id === "loginSearchInput") {
+      state.loginSearch = e.target.value;
+    }
     render();
-    const next = document.getElementById("duesSearchInput");
+    const next = document.getElementById(id);
     if (next) {
       next.focus();
-      next.setSelectionRange(pos, pos);
+      try {
+        next.setSelectionRange(pos, pos);
+      } catch {
+        // Ignore non-selectable types
+      }
     }
-  } else if (e.target.id === "txSearchInput") {
-    state.txSearch = e.target.value;
-    const pos = e.target.selectionStart;
+  }
+});
+
+// Select dropdown filters for tables
+document.addEventListener("change", (e) => {
+  const id = e.target.id;
+  if (id === "txTypeSelect") {
+    state.txFilterType = e.target.value;
+    state.txPage = 1;
     render();
-    const next = document.getElementById("txSearchInput");
-    if (next) {
-      next.focus();
-      next.setSelectionRange(pos, pos);
-    }
-  } else if (e.target.id === "loginSearchInput") {
-    state.loginSearch = e.target.value;
-    const pos = e.target.selectionStart;
+  } else if (id === "txCategorySelect") {
+    state.txFilterCategory = e.target.value;
+    state.txPage = 1;
     render();
-    const next = document.getElementById("loginSearchInput");
-    if (next) {
-      next.focus();
-      next.setSelectionRange(pos, pos);
-    }
+  } else if (id === "txPageSizeSelect") {
+    state.txPageSize = Number(e.target.value || 10);
+    state.txPage = 1;
+    render();
+  } else if (id === "resAccountSelect") {
+    state.resFilterAccount = e.target.value;
+    state.resPage = 1;
+    render();
+  } else if (id === "resPageSizeSelect") {
+    state.resPageSize = Number(e.target.value || 10);
+    state.resPage = 1;
+    render();
   }
 });
 
@@ -987,6 +1281,7 @@ document.addEventListener("submit", async (e) => {
       }
       state.pinError = null;
       state.sessionRole = { kind: "bendahara" };
+      state.activePage = "dashboard";
       await TreasuryRepo.saveUserSessionProfile("bendahara", "");
       render();
       return;
@@ -997,6 +1292,7 @@ document.addEventListener("submit", async (e) => {
       await TreasuryRepo.setupOrUpdateTreasurerPin(newPin);
       state.showResetPin = false;
       state.sessionRole = { kind: "bendahara" };
+      state.activePage = "dashboard";
       await TreasuryRepo.saveUserSessionProfile("bendahara", "");
       showToast("PIN baru disimpan.");
       render();
@@ -1004,7 +1300,9 @@ document.addEventListener("submit", async (e) => {
     }
 
     if (form.id === "txForm") {
+      if (!isTreasurerSessionActive()) throw new Error("Hanya Bendahara yang dapat mencatat kas.");
       const txId = String(fd.get("txId") || "");
+      const txMonth = Number(fd.get("txMonth") || state.selectedMonth);
       const type = String(fd.get("type") || "EXPENSE");
       const category = String(fd.get("category") || "Operasional");
       const amount = Number(fd.get("amount") || 0);
@@ -1028,10 +1326,10 @@ document.addEventListener("submit", async (e) => {
         });
         showToast("Transaksi kas berhasil dicatat!");
       } else {
-        const old = (state.monthDoc?.transactions || []).find((t) => t.txId === txId);
+        const old = findTxById(txId);
         await TreasuryRepo.updateOrDeleteCashTransaction({
           year: state.selectedYear,
-          month: state.selectedMonth,
+          month: txMonth,
           txId,
           updatedTx: { ...old, category, amount, note },
           newReceiptBase64: receiptBase64,
@@ -1040,10 +1338,12 @@ document.addEventListener("submit", async (e) => {
         showToast("Perubahan transaksi disimpan.");
       }
       closeModal();
+      await refreshYearTransactionsIfNeeded();
       return;
     }
 
     if (form.id === "multiMonthPayForm") {
+      if (!isTreasurerSessionActive()) return;
       const houseId = String(fd.get("houseId"));
       const months = fd.getAll("payMonths").map((m) => Number(m));
       const name = state.ledgerConfig?.residents?.[houseId] || houseId;
@@ -1056,10 +1356,12 @@ document.addEventListener("submit", async (e) => {
       );
       showToast("Pembayaran multi-bulan berhasil dicatat!");
       closeModal();
+      await refreshYearTransactionsIfNeeded();
       return;
     }
 
     if (form.id === "editResidentForm") {
+      if (!isTreasurerSessionActive()) return;
       const houseId = String(fd.get("houseId"));
       await TreasuryRepo.updateResidentContact(
         houseId,
@@ -1073,6 +1375,7 @@ document.addEventListener("submit", async (e) => {
     }
 
     if (form.id === "switchTenantForm") {
+      if (!isTreasurerSessionActive()) return;
       const houseId = String(fd.get("houseId"));
       await TreasuryRepo.switchHouseTenant({
         houseId,
@@ -1096,6 +1399,7 @@ document.addEventListener("submit", async (e) => {
     }
 
     if (form.id === "paymentInfoForm") {
+      if (!isTreasurerSessionActive()) return;
       const file = fd.get("qrisFile");
       let qrisB64 = null;
       if (file && file.size > 0) {
@@ -1118,6 +1422,7 @@ document.addEventListener("submit", async (e) => {
     }
 
     if (form.id === "announcementForm") {
+      if (!isTreasurerSessionActive()) return;
       await TreasuryRepo.saveAnnouncement({
         id: String(fd.get("id") || "") || null,
         title: fd.get("title"),
@@ -1132,6 +1437,7 @@ document.addEventListener("submit", async (e) => {
     }
 
     if (form.id === "openingBalanceForm") {
+      if (!isTreasurerSessionActive()) return;
       await TreasuryRepo.updateOpeningBalance(state.selectedYear, Number(fd.get("amount")));
       showToast("Saldo awal tahun diperbarui.");
       closeModal();
@@ -1139,6 +1445,7 @@ document.addEventListener("submit", async (e) => {
     }
 
     if (form.id === "monthlyFeeForm") {
+      if (!isTreasurerSessionActive()) return;
       await TreasuryRepo.updateMonthlyFee(Number(fd.get("fee")));
       showToast("Nominal iuran bulanan diperbarui.");
       closeModal();
@@ -1146,6 +1453,7 @@ document.addEventListener("submit", async (e) => {
     }
 
     if (form.id === "changePinForm") {
+      if (!isTreasurerSessionActive()) return;
       const cfg = state.ledgerConfig || {};
       const ok = await PinSecurity.verifyPin(String(fd.get("oldPin")), cfg.pinSalt, cfg.pinHash);
       if (!ok) {
@@ -1159,6 +1467,7 @@ document.addEventListener("submit", async (e) => {
     }
 
     if (form.id === "treasurerMgmtForm") {
+      if (!isTreasurerSessionActive()) return;
       const emails = String(fd.get("backupEmails") || "")
         .split(/[\n,]+/)
         .map((s) => s.trim())
@@ -1174,6 +1483,7 @@ document.addEventListener("submit", async (e) => {
     }
 
     if (form.id === "appUpdateForm") {
+      if (!isTreasurerSessionActive()) return;
       await TreasuryRepo.updateAppUpdateInfo({
         latestVersionName: fd.get("latestVersionName"),
         latestVersionCode: fd.get("latestVersionCode"),
@@ -1219,6 +1529,7 @@ WebAuthService.observeAuth((user) => {
     clearAllUnsubs();
     state.sessionRole = null;
     state.ledgerConfig = null;
+    state.yearTransactions = null;
     render();
   }
 });

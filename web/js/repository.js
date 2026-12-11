@@ -274,6 +274,23 @@ export const TreasuryRepo = {
     );
   },
 
+  async fetchYearTransactions(year) {
+    requireUser();
+    const months = Array.from({ length: 12 }, (_, idx) => idx + 1);
+    const snaps = await Promise.all(months.map((m) => getDoc(monthRef(year, m))));
+    const all = [];
+    snaps.forEach((snap, idx) => {
+      if (!snap.exists()) return;
+      const m = idx + 1;
+      const data = snap.data() || {};
+      const txs = Array.isArray(data.transactions) ? data.transactions : [];
+      for (const tx of txs) {
+        all.push({ ...tx, _month: m, _year: year });
+      }
+    });
+    return all.sort((a, b) => Number(b.dateMillis || 0) - Number(a.dateMillis || 0));
+  },
+
   observeQrisImage(onData) {
     return onSnapshot(
       receiptRef(BlokD1Directory.QRIS_ASSET_ID),

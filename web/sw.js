@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kas-blok-d1-web-v1';
+const CACHE_NAME = 'kas-blok-d1-web-v2';
 const APP_SHELL_FILES = [
   './',
   './index.html',
@@ -6,9 +6,12 @@ const APP_SHELL_FILES = [
   './manifest.webmanifest',
   './firebase-config.js',
   './js/directory.js',
+  './js/icons.js',
   './js/charts.js',
+  './js/tables.js',
   './js/repository.js',
   './js/ui-modals.js',
+  './js/views.js',
   './js/app.js',
   './assets/logo_blok_d1.png',
   './assets/icon-192.png',
@@ -40,7 +43,6 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // Never intercept Firebase, Google Auth, or GitHub API requests
   if (
     url.origin !== self.location.origin ||
     url.hostname.includes('googleapis.com') ||

@@ -5,7 +5,101 @@ import {
   formatShortDate,
   PhoneFormat
 } from "./directory.js";
+import { icon } from "./icons.js";
 import { isHousePaidInYear } from "./repository.js";
+
+export function renderConfirmModal({ title, message, confirmLabel, confirmVariant = "danger", confirmAction, dataAttrs = "" }) {
+  return `
+    <div class="modal-card modal-sm">
+      <div class="modal-head">
+        <div class="row-gap-10">
+          <span class="icon-badge ${confirmVariant === "danger" ? "is-danger" : "is-navy"}">
+            ${icon(confirmVariant === "danger" ? "alert-triangle" : "info", "", 18)}
+          </span>
+          <h3>${escapeHtml(title)}</h3>
+        </div>
+        <button type="button" class="icon-btn-sm" data-action="close-modal" aria-label="Tutup">${icon("x", "", 16)}</button>
+      </div>
+      <p class="body-muted">${escapeHtml(message)}</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" data-action="close-modal">Batal</button>
+        <button type="button" class="btn ${confirmVariant === "danger" ? "btn-danger" : "btn-primary"}" data-action="${escapeHtml(confirmAction)}" ${dataAttrs}>
+          ${escapeHtml(confirmLabel || "Ya, Lanjutkan")}
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+export function renderNotificationsModal({ pendingAccessRequests, announcements, isBendahara }) {
+  const reqSection =
+    isBendahara && pendingAccessRequests.length > 0
+      ? `
+        <div class="stack-8">
+          <div class="section-cap">MENUNGGU PERSETUJUAN (${pendingAccessRequests.length})</div>
+          ${pendingAccessRequests
+            .map(
+              (r) => `
+            <div class="notif-item is-warning">
+              <div class="row-between">
+                <div>
+                  <div class="fw-semibold">${escapeHtml(r.requesterName)} → ${escapeHtml(r.requestedHouseId)}</div>
+                  <div class="muted-xs">${escapeHtml(r.requesterEmail)}</div>
+                </div>
+                <button type="button" class="btn btn-primary btn-xs" data-action="open-approvals">Tinjau</button>
+              </div>
+            </div>
+          `
+            )
+            .join("")}
+        </div>
+      `
+      : "";
+
+  const annSection =
+    (announcements || []).length > 0
+      ? `
+        <div class="stack-8">
+          <div class="section-cap">PENGUMUMAN TERBARU</div>
+          ${announcements
+            .slice(0, 5)
+            .map(
+              (a) => `
+            <div class="notif-item">
+              <div class="row-between">
+                <span class="badge badge-info">${escapeHtml(a.category || "Info")}</span>
+                ${a.pinned ? `<span class="badge badge-warning">Disematkan</span>` : ""}
+              </div>
+              <div class="fw-semibold" style="margin-top:4px">${escapeHtml(a.title)}</div>
+              <div class="muted-xs">${escapeHtml(a.body)}</div>
+            </div>
+          `
+            )
+            .join("")}
+        </div>
+      `
+      : `<div class="muted-note">Belum ada pengumuman terbaru.</div>`;
+
+  return `
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="row-gap-10">
+          <span class="icon-badge is-navy">${icon("bell", "", 18)}</span>
+          <div>
+            <h3>Notifikasi & Info Warga</h3>
+            <div class="muted-sub">Aktivitas permintaan akses & papan pengumuman</div>
+          </div>
+        </div>
+        <button type="button" class="icon-btn-sm" data-action="close-modal" aria-label="Tutup">${icon("x", "", 16)}</button>
+      </div>
+      ${reqSection}
+      ${annSection}
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" data-action="close-modal">Tutup</button>
+      </div>
+    </div>
+  `;
+}
 
 export function renderPeriodPickerModal(selectedYear, selectedMonth) {
   const years = [2024, 2025, 2026, 2027, 2028];
@@ -31,13 +125,16 @@ export function renderPeriodPickerModal(selectedYear, selectedMonth) {
     .join("");
 
   return `
-    <div class="modal-card">
+    <div class="modal-card modal-sm">
       <div class="modal-head">
-        <h3>Pilih Periode Buku Kas</h3>
-        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+        <div class="row-gap-8">
+          <span class="icon-badge is-navy">${icon("calendar", "", 16)}</span>
+          <h3>Pilih Periode Buku Kas</h3>
+        </div>
+        <button type="button" class="icon-btn-sm" data-action="close-modal" aria-label="Tutup">${icon("x", "", 16)}</button>
       </div>
       <div class="field-group">
-        <div class="field-label">Tahun</div>
+        <div class="field-label">Tahun Buku</div>
         <div class="chip-row">${yearsHtml}</div>
       </div>
       <div class="field-group">
@@ -59,26 +156,26 @@ export function renderInstallAppModal({
   const pwaStatusText = isStandalone
     ? "Aplikasi web sudah terpasang dan berjalan dalam mode layar penuh."
     : canPromptPwa
-      ? "Browser Anda mendukung pemasangan langsung 1-ketuk ke Layar Utama (Android, iPhone, Desktop)."
+      ? "Browser mendukung pemasangan langsung 1-ketuk ke Layar Utama (Android, iPhone, Desktop)."
       : isIos
-        ? "Di Safari iPhone/iPad: ketuk tombol Bagikan (ikon kotak panah atas), lalu pilih 'Tambah ke Layar Utama'."
-        : "Buka menu browser (⋮) lalu pilih 'Instal Aplikasi' atau 'Tambahkan ke Layar Utama' untuk memasang aplikasi web ini.";
+        ? "Di Safari iPhone/iPad: ketuk tombol Bagikan, lalu pilih 'Tambah ke Layar Utama'."
+        : "Buka menu browser lalu pilih 'Instal Aplikasi' atau 'Tambahkan ke Layar Utama'.";
 
   const apkBtnHtml = apkUrl
     ? `
-      <a href="${escapeHtml(apkUrl)}" target="_blank" rel="noopener" class="btn btn-emerald btn-block">
-        ⬇ Unduh & Instal Aplikasi Android (.APK ${escapeHtml(apkVersionLabel || "")})
+      <a href="${escapeHtml(apkUrl)}" target="_blank" rel="noopener" class="btn btn-success btn-block">
+        ${icon("download", "", 16)} Unduh APK Android (${escapeHtml(apkVersionLabel || "")})
       </a>
     `
     : releasePageUrl
       ? `
         <a href="${escapeHtml(releasePageUrl)}" target="_blank" rel="noopener" class="btn btn-outline btn-block">
-          Buka Halaman Rilis GitHub (.APK)
+          ${icon("download", "", 16)} Buka Halaman Rilis GitHub (.APK)
         </a>
       `
       : `
         <div class="info-banner">
-          Link file APK Android belum diatur oleh Bendahara. Gunakan tombol <strong>Pasang Aplikasi Web (PWA)</strong> di atas agar aplikasi langsung tampil di Layar Utama HP seperti aplikasi asli!
+          Tautan APK Android belum diatur oleh Bendahara. Gunakan tombol <strong>Pasang Aplikasi Web (PWA)</strong> di atas agar aplikasi tampil di Layar Utama.
         </div>
       `;
 
@@ -92,24 +189,22 @@ export function renderInstallAppModal({
             <div class="muted-sub">Satu data server real-time Web & Android</div>
           </div>
         </div>
-        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+        <button type="button" class="icon-btn-sm" data-action="close-modal" aria-label="Tutup">${icon("x", "", 16)}</button>
       </div>
 
       <div class="install-option-box">
-        <div class="install-badge is-gold">1. Aplikasi Web (PWA · Tanpa Play Store)</div>
+        <span class="badge badge-navy">1. Aplikasi Web (PWA · Tanpa Play Store)</span>
         <p class="body-muted">${pwaStatusText}</p>
         ${
           isStandalone
-            ? `<button type="button" class="btn btn-emerald btn-block" disabled>✓ Sudah Terpasang di Perangkat Ini</button>`
-            : canPromptPwa
-              ? `<button type="button" class="btn btn-gold btn-block" data-action="trigger-pwa-install">📲 Pasang Aplikasi Sekarang</button>`
-              : `<button type="button" class="btn btn-primary btn-block" data-action="trigger-pwa-install">📲 Panduan Pasang ke Layar Utama</button>`
+            ? `<button type="button" class="btn btn-success btn-block" disabled>${icon("check", "", 16)} Sudah Terpasang di Perangkat Ini</button>`
+            : `<button type="button" class="btn btn-primary btn-block" data-action="trigger-pwa-install">${icon("smartphone", "", 16)} ${canPromptPwa ? "Pasang Aplikasi Sekarang" : "Panduan Pasang ke Layar Utama"}</button>`
         }
       </div>
 
       <div class="install-option-box">
-        <div class="install-badge is-emerald">2. Aplikasi Android Native (.APK)</div>
-        <p class="body-muted">Cocok untuk HP Android jika ingin aplikasi Android lengkap dengan pengingat iuran lokal & ekspor PDF bawaan.</p>
+        <span class="badge badge-success">2. Aplikasi Android Native (.APK)</span>
+        <p class="body-muted">Aplikasi Android lengkap dengan pengingat iuran lokal dan ekspor PDF bawaan.</p>
         ${apkBtnHtml}
       </div>
     </div>
@@ -120,12 +215,15 @@ export function renderPrivacyPolicyModal() {
   return `
     <div class="modal-card">
       <div class="modal-head">
-        <h3>Kebijakan Privasi Kas Blok D1</h3>
-        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+        <div class="row-gap-8">
+          <span class="icon-badge is-navy">${icon("shield", "", 16)}</span>
+          <h3>Kebijakan Privasi Kas Blok D1</h3>
+        </div>
+        <button type="button" class="icon-btn-sm" data-action="close-modal" aria-label="Tutup">${icon("x", "", 16)}</button>
       </div>
       <div class="stack-10 body-muted">
-        <p><strong>1. Data Akun Google:</strong> Digunakan untuk verifikasi warga Blok D1 No. 1–21 dan otorisasi Bendahara agar hanya penghuni terdaftar yang dapat melihat buku kas.</p>
-        <p><strong>2. Data Kas & Direktori:</strong> Nama penghuni, nomor rumah, nomor WhatsApp, catatan iuran, mutasi kas, serta foto struk/QRIS tersimpan terenkripsi di Google Cloud Firestore milik pengurus Blok D1.</p>
+        <p><strong>1. Data Akun Google:</strong> Digunakan untuk verifikasi warga Blok D1 No. 1–21 dan otorisasi Bendahara agar hanya penghuni terdaftar yang dapat mengakses buku kas.</p>
+        <p><strong>2. Data Kas & Direktori:</strong> Nama penghuni, nomor rumah, nomor WhatsApp, catatan iuran, mutasi kas, serta foto struk/QRIS tersimpan aman di Google Cloud Firestore milik pengurus Blok D1.</p>
         <p><strong>3. Kerahasiaan:</strong> Data tidak dijual atau dibagikan ke pihak ketiga di luar warga Blok D1.</p>
       </div>
       <div class="modal-actions">
@@ -156,11 +254,12 @@ export function renderTransactionFormModal({ existingTx, selectedMonth, selected
   return `
     <div class="modal-card">
       <div class="modal-head">
-        <h3>${isEdit ? "Edit Transaksi Kas" : `Catat Kas · ${monthName} ${selectedYear}`}</h3>
-        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+        <h3>${isEdit ? "Edit Transaksi Kas" : `Catat Transaksi · ${monthName} ${selectedYear}`}</h3>
+        <button type="button" class="icon-btn-sm" data-action="close-modal" aria-label="Tutup">${icon("x", "", 16)}</button>
       </div>
       <form id="txForm" class="stack-12">
         <input type="hidden" name="txId" value="${escapeHtml(existingTx?.txId || "")}" />
+        <input type="hidden" name="txMonth" value="${escapeHtml(existingTx?._month || selectedMonth)}" />
         <input type="hidden" name="type" id="txTypeInput" value="${escapeHtml(type)}" />
         <input type="hidden" name="category" id="txCatInput" value="${escapeHtml(currentCat)}" />
 
@@ -201,7 +300,7 @@ export function renderTransactionFormModal({ existingTx, selectedMonth, selected
               ? `
             <div class="row-between">
               <label class="checkbox-row"><input type="checkbox" name="removeReceipt" /> <span>Hapus lampiran foto struk lama</span></label>
-              <button type="button" class="btn btn-outline btn-sm" data-action="view-receipt" data-txid="${escapeHtml(existingTx.txId)}">👁 Lihat Struk</button>
+              <button type="button" class="btn btn-outline btn-xs" data-action="view-receipt" data-txid="${escapeHtml(existingTx.txId)}">${icon("eye", "", 13)} Lihat Struk</button>
             </div>
           `
               : ""
@@ -211,11 +310,11 @@ export function renderTransactionFormModal({ existingTx, selectedMonth, selected
         <div class="modal-actions">
           ${
             isEdit
-              ? `<button type="button" class="btn btn-danger-outline" data-action="delete-tx" data-txid="${escapeHtml(existingTx.txId)}">Hapus</button>`
+              ? `<button type="button" class="btn btn-danger-outline" data-action="confirm-delete-tx" data-txid="${escapeHtml(existingTx.txId)}" data-month="${escapeHtml(existingTx._month || selectedMonth)}">${icon("trash-2", "", 14)} Hapus</button>`
               : ""
           }
           <button type="button" class="btn btn-outline" data-action="close-modal">Batal</button>
-          <button type="submit" class="btn btn-primary">${isEdit ? "Simpan Perubahan" : "Simpan Kas"}</button>
+          <button type="submit" class="btn btn-primary">${isEdit ? "Simpan Perubahan" : "Simpan Transaksi"}</button>
         </div>
       </form>
     </div>
@@ -262,13 +361,13 @@ export function renderHouseDetailModal({
             (h) => `
           <div class="history-item">
             <div>
-              <div class="fw-bold">${escapeHtml(h.residentName)}</div>
+              <div class="fw-semibold">${escapeHtml(h.residentName)}</div>
               <div class="muted-sub">${escapeHtml(h.periodLabel || "Riwayat lama")}${h.phone ? ` · ${escapeHtml(h.phone)}` : ""}</div>
               ${h.note ? `<div class="muted-sub">${escapeHtml(h.note)}</div>` : ""}
             </div>
             ${
               isBendahara
-                ? `<button type="button" class="icon-btn text-coral" data-action="delete-tenant-history" data-id="${escapeHtml(h.id || h.docId)}" title="Hapus riwayat">🗑</button>`
+                ? `<button type="button" class="icon-btn-sm text-danger" data-action="confirm-delete-tenant" data-id="${escapeHtml(h.id || h.docId)}" title="Hapus riwayat">${icon("trash-2", "", 14)}</button>`
                 : ""
             }
           </div>
@@ -285,21 +384,21 @@ export function renderHouseDetailModal({
     <div class="modal-card">
       <div class="modal-head">
         <div>
-          <span class="house-pill">${escapeHtml(houseId)}</span>
+          <span class="house-badge">${escapeHtml(houseId)}</span>
           <h3 style="margin-top:6px">${escapeHtml(name)}</h3>
-          <div class="muted-sub">${phone ? `WA: ${escapeHtml(phone)}` : "Nomor HP belum diisi"}${ownerEmail ? ` · Akun: ${escapeHtml(ownerEmail)}` : ""}</div>
+          <div class="muted-sub">${phone ? `WA: ${escapeHtml(phone)}` : "Nomor HP belum diisi"}${ownerEmail && (isBendahara || isOwnerSelf) ? ` · Akun: ${escapeHtml(ownerEmail)}` : ""}</div>
         </div>
-        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+        <button type="button" class="icon-btn-sm" data-action="close-modal" aria-label="Tutup">${icon("x", "", 16)}</button>
       </div>
 
       <div class="status-box ${paidThisMonth ? "is-paid" : "is-unpaid"}">
         <div>
           <div class="muted-sub">Status ${monthName} ${selectedYear}</div>
-          <div class="fw-bold">${paidThisMonth ? `✓ Lunas (${CurrencyFormat.formatRupiah(fee)})` : `⏳ Belum Lunas (${CurrencyFormat.formatRupiah(fee)})`}</div>
+          <div class="fw-bold">${paidThisMonth ? `Lunas (${CurrencyFormat.formatRupiah(fee)})` : `Belum Lunas (${CurrencyFormat.formatRupiah(fee)})`}</div>
         </div>
         ${
           isBendahara
-            ? `<button type="button" class="btn ${paidThisMonth ? "btn-outline" : "btn-emerald"}" data-action="toggle-dues-single" data-house="${escapeHtml(houseId)}" data-mark="${paidThisMonth ? "0" : "1"}">
+            ? `<button type="button" class="btn btn-sm ${paidThisMonth ? "btn-outline" : "btn-success"}" data-action="toggle-dues-single" data-house="${escapeHtml(houseId)}" data-mark="${paidThisMonth ? "0" : "1"}">
                 ${paidThisMonth ? "Batalkan" : "Tandai Lunas"}
               </button>`
             : ""
@@ -308,7 +407,7 @@ export function renderHouseDetailModal({
 
       ${
         waDigits
-          ? `<a class="btn btn-outline btn-block" target="_blank" rel="noopener" href="https://wa.me/${waDigits}?text=${waReminderText}">💬 Chat / Tagih via WhatsApp</a>`
+          ? `<a class="btn btn-outline btn-block" target="_blank" rel="noopener" href="https://wa.me/${waDigits}?text=${waReminderText}">${icon("message-circle", "", 16)} Chat / Tagih via WhatsApp</a>`
           : ""
       }
 
@@ -319,7 +418,7 @@ export function renderHouseDetailModal({
           <input type="hidden" name="houseId" value="${escapeHtml(houseId)}" />
           <div class="field-label">Bayar Sekaligus Beberapa Bulan (${selectedYear})</div>
           <div class="month-check-grid">${monthCheckboxes}</div>
-          <button type="submit" class="btn btn-gold btn-block">Simpan Pembayaran Terpilih</button>
+          <button type="submit" class="btn btn-primary btn-block">Simpan Pembayaran Terpilih</button>
         </form>
 
         <form id="editResidentForm" class="stack-10 section-divider">
@@ -367,8 +466,11 @@ export function renderQrisModal({ paymentInfo, qrisBase64, monthlyFee, isBendaha
   return `
     <div class="modal-card">
       <div class="modal-head">
-        <h3>Info Pembayaran Iuran</h3>
-        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+        <div class="row-gap-8">
+          <span class="icon-badge is-navy">${icon("qr-code", "", 16)}</span>
+          <h3>Info Pembayaran Iuran</h3>
+        </div>
+        <button type="button" class="icon-btn-sm" data-action="close-modal" aria-label="Tutup">${icon("x", "", 16)}</button>
       </div>
       <div class="stack-12">
         <div class="info-banner">Nominal iuran wajib: <strong>${CurrencyFormat.formatRupiah(monthlyFee)} / bulan</strong></div>
@@ -384,7 +486,7 @@ export function renderQrisModal({ paymentInfo, qrisBase64, monthlyFee, isBendaha
             ${paymentInfo.bankName ? `<div><span>Bank / Tujuan</span><strong>${escapeHtml(paymentInfo.bankName)}</strong></div>` : ""}
             ${
               paymentInfo.accountNumber
-                ? `<div><span>No. Rekening</span><strong>${escapeHtml(paymentInfo.accountNumber)} <button type="button" class="mini-copy" data-action="copy-text" data-text="${escapeHtml(paymentInfo.accountNumber)}">Salin</button></strong></div>`
+                ? `<div><span>No. Rekening</span><strong>${escapeHtml(paymentInfo.accountNumber)} <button type="button" class="btn btn-outline btn-xs" data-action="copy-text" data-text="${escapeHtml(paymentInfo.accountNumber)}">${icon("copy", "", 12)} Salin</button></strong></div>`
                 : ""
             }
             ${paymentInfo.accountHolder ? `<div><span>Atas Nama</span><strong>${escapeHtml(paymentInfo.accountHolder)}</strong></div>` : ""}
@@ -408,7 +510,7 @@ export function renderEditPaymentModal(paymentInfo, hasQris) {
     <div class="modal-card">
       <div class="modal-head">
         <h3>Atur Rekening & QRIS</h3>
-        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+        <button type="button" class="icon-btn-sm" data-action="close-modal" aria-label="Tutup">${icon("x", "", 16)}</button>
       </div>
       <form id="paymentInfoForm" class="stack-12">
         <label class="field-group">
@@ -456,14 +558,14 @@ export function renderAccessApprovalModal(pendingRequests) {
               .join("");
             return `
               <div class="approval-item" data-req-uid="${escapeHtml(uid)}">
-                <div class="fw-bold">${escapeHtml(req.requesterName)} → ${escapeHtml(req.requestedHouseId)}</div>
+                <div class="fw-semibold">${escapeHtml(req.requesterName)} → ${escapeHtml(req.requestedHouseId)}</div>
                 <div class="muted-sub">${escapeHtml(req.requesterEmail)}</div>
                 <div class="approval-controls">
                   <select class="input" id="approveHouse_${escapeHtml(uid)}">${houseOptions}</select>
                   <label class="checkbox-row"><input type="checkbox" id="useReqName_${escapeHtml(uid)}" /> <span>Pakai nama pemohon</span></label>
                 </div>
                 <div class="row-gap-8">
-                  <button type="button" class="btn btn-emerald flex-1" data-action="approve-req" data-uid="${escapeHtml(uid)}">Setujui</button>
+                  <button type="button" class="btn btn-success flex-1" data-action="approve-req" data-uid="${escapeHtml(uid)}">${icon("check", "", 15)} Setujui</button>
                   <button type="button" class="btn btn-danger-outline flex-1" data-action="reject-req" data-uid="${escapeHtml(uid)}">Tolak</button>
                 </div>
               </div>
@@ -475,7 +577,7 @@ export function renderAccessApprovalModal(pendingRequests) {
     <div class="modal-card">
       <div class="modal-head">
         <h3>Persetujuan Akses Warga (${pendingRequests.length})</h3>
-        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+        <button type="button" class="icon-btn-sm" data-action="close-modal" aria-label="Tutup">${icon("x", "", 16)}</button>
       </div>
       <div class="stack-12">${listHtml}</div>
     </div>
@@ -493,7 +595,7 @@ export function renderAnnouncementModal(existing) {
     <div class="modal-card">
       <div class="modal-head">
         <h3>${existing ? "Edit Pengumuman" : "Buat Pengumuman Blok D1"}</h3>
-        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+        <button type="button" class="icon-btn-sm" data-action="close-modal" aria-label="Tutup">${icon("x", "", 16)}</button>
       </div>
       <form id="announcementForm" class="stack-12">
         <input type="hidden" name="id" value="${escapeHtml(existing?.id || existing?.docId || "")}" />
@@ -525,10 +627,10 @@ export function renderAnnouncementModal(existing) {
 export function renderSimpleTreasurerModals(type, ctx) {
   if (type === "opening-balance") {
     return `
-      <div class="modal-card">
+      <div class="modal-card modal-sm">
         <div class="modal-head">
           <h3>Saldo Awal Tahun ${ctx.selectedYear}</h3>
-          <button type="button" class="icon-btn" data-action="close-modal">✕</button>
+          <button type="button" class="icon-btn-sm" data-action="close-modal">${icon("x", "", 16)}</button>
         </div>
         <form id="openingBalanceForm" class="stack-12">
           <label class="field-group">
@@ -546,10 +648,10 @@ export function renderSimpleTreasurerModals(type, ctx) {
   }
   if (type === "monthly-fee") {
     return `
-      <div class="modal-card">
+      <div class="modal-card modal-sm">
         <div class="modal-head">
           <h3>Ubah Nominal Iuran Bulanan</h3>
-          <button type="button" class="icon-btn" data-action="close-modal">✕</button>
+          <button type="button" class="icon-btn-sm" data-action="close-modal">${icon("x", "", 16)}</button>
         </div>
         <form id="monthlyFeeForm" class="stack-12">
           <label class="field-group">
@@ -566,10 +668,10 @@ export function renderSimpleTreasurerModals(type, ctx) {
   }
   if (type === "change-pin") {
     return `
-      <div class="modal-card">
+      <div class="modal-card modal-sm">
         <div class="modal-head">
           <h3>Ubah PIN Bendahara</h3>
-          <button type="button" class="icon-btn" data-action="close-modal">✕</button>
+          <button type="button" class="icon-btn-sm" data-action="close-modal">${icon("x", "", 16)}</button>
         </div>
         <form id="changePinForm" class="stack-12">
           <label class="field-group">
@@ -594,7 +696,7 @@ export function renderSimpleTreasurerModals(type, ctx) {
       <div class="modal-card">
         <div class="modal-head">
           <h3>Bendahara & Cadangan</h3>
-          <button type="button" class="icon-btn" data-action="close-modal">✕</button>
+          <button type="button" class="icon-btn-sm" data-action="close-modal">${icon("x", "", 16)}</button>
         </div>
         <form id="treasurerMgmtForm" class="stack-12">
           <label class="field-group">
@@ -623,7 +725,7 @@ export function renderSimpleTreasurerModals(type, ctx) {
       <div class="modal-card">
         <div class="modal-head">
           <h3>Pengaturan Link APK & Rilis</h3>
-          <button type="button" class="icon-btn" data-action="close-modal">✕</button>
+          <button type="button" class="icon-btn-sm" data-action="close-modal">${icon("x", "", 16)}</button>
         </div>
         <form id="appUpdateForm" class="stack-12">
           <label class="field-group">

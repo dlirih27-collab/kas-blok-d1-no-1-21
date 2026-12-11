@@ -2,15 +2,21 @@ import {
   BlokD1Directory,
   CurrencyFormat,
   escapeHtml,
-  formatDayGroupLabel,
   formatHouseMonogram,
   formatShortDate
 } from "./directory.js";
+import { icon } from "./icons.js";
 import {
+  renderBalanceTrendAreaChartHtml,
   renderDonutChartHtml,
-  renderHeroProgressRingSvg,
-  renderMonthlyBarChartHtml
+  renderDuesCollectionChartHtml,
+  renderIncomeExpenseBarChartHtml
 } from "./charts.js";
+import {
+  renderFullTransactionsTable,
+  renderRecentTransactionsTable,
+  renderResidentsDataTable
+} from "./tables.js";
 import {
   computeYearlyBalance,
   isHousePaidInYear,
@@ -19,62 +25,75 @@ import {
   paidHousesCountForMonth
 } from "./repository.js";
 
-function resolveInstallBannerButton(state) {
-  const canPrompt = Boolean(state.deferredInstallPrompt);
-  const isStandalone = state.isStandalone;
-  if (isStandalone) {
-    return `<span class="pill pill-emerald">✓ Terpasang</span>`;
-  }
-  return `
-    <button type="button" class="btn btn-gold btn-sm" data-action="open-install-modal">
-      📲 ${canPrompt ? "Instal Web App" : "Instal Aplikasi"}
-    </button>
-  `;
+export const NAV_ITEMS = [
+  { id: "dashboard", label: "Dashboard", icon: "layout-dashboard" },
+  { id: "keuangan", label: "Keuangan", icon: "wallet" },
+  { id: "transaksi", label: "Transaksi", icon: "arrow-left-right" },
+  { id: "warga", label: "Data Warga", icon: "users" },
+  { id: "iuran", label: "Iuran Warga", icon: "check-circle" },
+  { id: "laporan", label: "Laporan", icon: "file-bar-chart" },
+  { id: "pengaturan", label: "Pengaturan", icon: "settings" }
+];
+
+function getRoleMeta(state) {
+  const config = state.ledgerConfig || {};
+  const email = String(state.user?.email || "").trim().toLowerCase();
+  const isAdmin = email === BlokD1Directory.SUPER_ADMIN_EMAIL;
+  const isTreasurer = isUserAuthorizedTreasurer(config, state.user?.uid, state.user?.email);
+  const isBendahara = state.sessionRole?.kind === "bendahara" && isTreasurer;
+  const roleName = isBendahara ? (isAdmin ? "Admin" : "Bendahara") : `Warga ${state.sessionRole?.houseId || ""}`.trim();
+  const ownedHouse = ownedHouseIdFor(config, state.user?.uid) || state.sessionRole?.houseId || null;
+  return { isAdmin, isTreasurer, isBendahara, roleName, ownedHouse };
 }
 
 export function renderAuthScreenView(state) {
   const errHtml = state.authError
-    ? `<div class="alert-error">${escapeHtml(state.authError)}</div>`
+    ? `<div class="alert-danger">${icon("alert-triangle", "", 16)} <span>${escapeHtml(state.authError)}</span></div>`
     : "";
   const busy = state.authBusy;
   return `
-    <div class="auth-backdrop">
+    <div class="auth-page">
       <div class="auth-card">
-        <div class="auth-logo-wrap">
+        <div class="auth-brand-head">
           <img src="./assets/logo_blok_d1.png" alt="Logo Kas Blok D1" class="auth-logo" />
+          <div>
+            <div class="badge badge-navy" style="margin-bottom:6px">Blok D1 Financial SaaS</div>
+            <h1 class="auth-title">Kas Warga Blok D1 No. 1–21</h1>
+            <p class="auth-subtitle">Sistem administrasi kas warga transparan, real-time, dan tersinkron dengan aplikasi Android.</p>
+          </div>
         </div>
-        <h1 class="auth-title">Kas Blok D1 No. 1-21</h1>
-        <p class="auth-subtitle">Buku Kas Digital Warga Blok D1 No. 1–21 · Versi Web Tersinkron Real-Time</p>
 
-        <div class="stack-10 w-full">
-          <div class="feature-row">
-            <span class="feature-icon">🏠</span>
+        <div class="auth-features">
+          <div class="auth-feature-item">
+            <span class="icon-badge is-navy">${icon("shield", "", 17)}</span>
             <div>
-              <div class="fw-bold">Satu Data dengan Aplikasi Android</div>
-              <div class="muted-sub">Iuran, mutasi kas, pengumuman, dan direktori warga langsung tersinkron.</div>
+              <div class="fw-semibold">Terverifikasi Akun Google & PIN</div>
+              <div class="muted-xs">Hak akses terpisah ketat antara Admin, Bendahara, dan Warga D1-01 s/d D1-21.</div>
             </div>
           </div>
-          <div class="feature-row">
-            <span class="feature-icon">🔒</span>
+          <div class="auth-feature-item">
+            <span class="icon-badge is-success">${icon("refresh-cw", "", 17)}</span>
             <div>
-              <div class="fw-bold">Akses Terverifikasi Google & PIN</div>
-              <div class="muted-sub">Warga melihat data transparan; hanya Bendahara ber-PIN yang dapat mencatat kas.</div>
+              <div class="fw-semibold">Satu Server Data Real-Time</div>
+              <div class="muted-xs">Setiap transaksi, bukti struk, iuran, dan pengumuman langsung sinkron Web & APK.</div>
             </div>
           </div>
         </div>
 
         ${errHtml}
 
-        <button type="button" class="btn btn-primary btn-block btn-lg" data-action="google-signin" ${busy ? "disabled" : ""}>
-          ${busy ? "Memproses Login Google..." : "Masuk dengan Google"}
+        <button type="button" class="btn btn-primary btn-lg btn-block" data-action="google-signin" ${busy ? "disabled" : ""}>
+          ${icon("lock", "", 17)} ${busy ? "Memproses Masuk Google..." : "Masuk dengan Akun Google"}
         </button>
 
-        <div class="install-inline-strip">
+        <div class="auth-install-box">
           <div>
-            <div class="fw-bold">Pasang di HP / Desktop</div>
-            <div class="muted-sub">Buka cepat dari layar utama atau unduh APK Android.</div>
+            <div class="fw-semibold">Instal di HP atau Laptop</div>
+            <div class="muted-xs">Pasang sebagai aplikasi Web (PWA) atau unduh APK Android.</div>
           </div>
-          <button type="button" class="btn btn-gold btn-sm" data-action="open-install-modal">📲 Instal</button>
+          <button type="button" class="btn btn-outline btn-sm" data-action="open-install-modal">
+            ${icon("download", "", 14)} Instal
+          </button>
         </div>
 
         <button type="button" class="btn-link" data-action="open-privacy">Kebijakan Privasi Aplikasi</button>
@@ -96,60 +115,60 @@ export function renderAccessRequestView(state) {
       return `
         <button type="button" class="house-pick-tile ${active ? "is-active" : ""}" data-action="pick-req-house" data-house="${id}">
           <span class="fw-bold">${id}</span>
-          <span class="muted-sub text-truncate">${escapeHtml(occupant)}</span>
+          <span class="muted-xs text-truncate">${escapeHtml(occupant)}</span>
         </button>
       `;
     })
     .join("");
 
   return `
-    <div class="page-center">
-      <div class="topbar-simple">
-        <div class="row-gap-10">
-          <img src="./assets/logo_blok_d1.png" alt="Logo" class="avatar-44" />
+    <div class="onboarding-wrap">
+      <div class="card row-between-wrap">
+        <div class="row-gap-12">
+          <img src="./assets/logo_blok_d1.png" alt="Logo" class="avatar-42" />
           <div>
             <div class="h2-title">Verifikasi Warga Blok D1</div>
             <div class="muted-sub">${escapeHtml(state.user?.email || "")}</div>
           </div>
         </div>
         <div class="row-gap-8">
-          <button type="button" class="btn btn-outline btn-sm" data-action="open-install-modal">📲 Instal</button>
-          <button type="button" class="btn btn-outline btn-sm" data-action="signout">Keluar</button>
+          <button type="button" class="btn btn-outline btn-sm" data-action="open-install-modal">${icon("download", "", 14)} Instal</button>
+          <button type="button" class="btn btn-outline btn-sm" data-action="signout">${icon("log-out", "", 14)} Keluar</button>
         </div>
       </div>
 
       ${
         showPending
           ? `
-        <div class="card border-gold stack-12">
-          <div class="row-gap-10">
-            <span class="badge-circle bg-gold-soft">⏳</span>
+        <div class="card stack-14" style="border-color:var(--warning)">
+          <div class="row-gap-12">
+            <span class="icon-badge is-warning">${icon("clock", "", 18)}</span>
             <div>
               <div class="h3-title">Menunggu Persetujuan Bendahara</div>
               <div class="muted-sub">Rumah ${escapeHtml(req.requestedHouseId)} · ${escapeHtml(req.requesterName)}</div>
             </div>
           </div>
-          <p class="body-muted">Permintaan akses Anda sudah masuk ke antrean Bendahara. Status akan diperbarui otomatis begitu disetujui.</p>
-          <div class="row-gap-8">
-            <button type="button" class="btn btn-primary flex-1" data-action="refresh-access">Periksa Status</button>
-            <button type="button" class="btn btn-outline" data-action="edit-access-req">Ubah</button>
-            <button type="button" class="btn btn-danger-outline" data-action="cancel-access-req">Batalkan</button>
+          <p class="body-muted">Permintaan akses Anda sedang menunggu peninjauan Bendahara. Halaman ini akan terbuka otomatis setelah disetujui.</p>
+          <div class="row-gap-8 flex-wrap">
+            <button type="button" class="btn btn-primary" data-action="refresh-access">${icon("refresh-cw", "", 15)} Periksa Status</button>
+            <button type="button" class="btn btn-outline" data-action="edit-access-req">Ubah Data</button>
+            <button type="button" class="btn btn-danger-outline" data-action="confirm-cancel-access">Batalkan Pengajuan</button>
           </div>
         </div>
       `
           : `
         ${
           req?.status === "rejected"
-            ? `<div class="alert-error">Permintaan sebelumnya ditolak${req.reviewNote ? `: ${escapeHtml(req.reviewNote)}` : "."}</div>`
+            ? `<div class="alert-danger">${icon("alert-triangle", "", 16)} <span>Permintaan sebelumnya ditolak${req.reviewNote ? `: ${escapeHtml(req.reviewNote)}` : "."}</span></div>`
             : ""
         }
         <form id="accessRequestForm" class="card stack-14">
           <div>
             <div class="h3-title">Pilih Nomor Rumah Blok D1</div>
-            <div class="muted-sub">Akun Google Anda akan dikaitkan khusus dengan 1 rumah setelah disetujui Bendahara.</div>
+            <div class="muted-sub">Akun Google Anda akan dikaitkan ke 1 rumah setelah disetujui Bendahara.</div>
           </div>
           <label class="field-group">
-            <span class="field-label">Nama Penghuni</span>
+            <span class="field-label">Nama Penghuni / Kepala Keluarga</span>
             <input type="text" name="residentName" class="input" required minlength="2" maxlength="40" value="${escapeHtml(reqName)}" placeholder="Masukkan nama panggilan / KK" />
           </label>
           <div class="field-group">
@@ -184,9 +203,9 @@ export function renderHouseLoginView(state) {
           .map(
             ([id, name]) => `
           <button type="button" class="house-login-card" data-action="enter-warga" data-house="${id}" data-name="${escapeHtml(name)}">
-            <span class="house-pill">${id}</span>
-            <span class="fw-bold text-truncate">${escapeHtml(name)}</span>
-            <span class="muted-sub">Lihat Buku Kas →</span>
+            <span class="house-badge">${id}</span>
+            <span class="fw-bold text-truncate" style="margin-top:4px">${escapeHtml(name)}</span>
+            <span class="muted-xs">Masuk Dashboard Warga →</span>
           </button>
         `
           )
@@ -196,27 +215,27 @@ export function renderHouseLoginView(state) {
   const pinConfigured = Boolean(config.pinConfigured && config.pinHash);
 
   return `
-    <div class="page-center">
-      <div class="topbar-simple">
-        <div class="row-gap-10">
-          <img src="./assets/logo_blok_d1.png" alt="Logo" class="avatar-44" />
+    <div class="onboarding-wrap">
+      <div class="card row-between-wrap">
+        <div class="row-gap-12">
+          <img src="./assets/logo_blok_d1.png" alt="Logo" class="avatar-42" />
           <div>
-            <div class="h2-title">Masuk Kas Blok D1</div>
-            <div class="muted-sub">Terhubung: ${escapeHtml(state.user?.email || "")}</div>
+            <div class="h2-title">Pilih Mode Akses Kas</div>
+            <div class="muted-sub">Akun Google: ${escapeHtml(state.user?.email || "")}</div>
           </div>
         </div>
         <div class="row-gap-8">
-          <button type="button" class="btn btn-outline btn-sm" data-action="open-install-modal">📲 Instal</button>
-          <button type="button" class="btn btn-outline btn-sm" data-action="signout">Keluar</button>
+          <button type="button" class="btn btn-outline btn-sm" data-action="open-install-modal">${icon("download", "", 14)} Instal</button>
+          <button type="button" class="btn btn-outline btn-sm" data-action="signout">${icon("log-out", "", 14)} Keluar</button>
         </div>
       </div>
 
       ${
         isTreasurer
           ? `
-        <div class="segmented-2 card-compact">
-          <button type="button" class="seg-btn ${tab === "warga" ? "is-active" : ""}" data-action="login-tab" data-tab="warga">🏠 Pratinjau Warga</button>
-          <button type="button" class="seg-btn ${tab === "bendahara" ? "is-active" : ""}" data-action="login-tab" data-tab="bendahara">🛡 Bendahara (PIN)</button>
+        <div class="segmented-2">
+          <button type="button" class="seg-btn ${tab === "bendahara" ? "is-active" : ""}" data-action="login-tab" data-tab="bendahara">${icon("shield", "", 15)} Mode Bendahara / Admin</button>
+          <button type="button" class="seg-btn ${tab === "warga" ? "is-active" : ""}" data-action="login-tab" data-tab="warga">${icon("home", "", 15)} Pratinjau Warga</button>
         </div>
       `
           : ""
@@ -228,11 +247,11 @@ export function renderHouseLoginView(state) {
         <form id="treasurerPinForm" class="card stack-14">
           <div>
             <div class="h3-title">${pinConfigured ? "Masukkan PIN Bendahara (6 Angka)" : "Buat PIN Bendahara Pertama Kali"}</div>
-            <div class="muted-sub">${pinConfigured ? "PIN sama dengan yang digunakan di aplikasi Android." : "PIN 6 angka mengamankan fitur edit kas & persetujuan warga."}</div>
+            <div class="muted-sub">${pinConfigured ? "PIN sama dengan yang digunakan di aplikasi Android." : "PIN 6 angka melindungi pencatatan kas & administrasi warga."}</div>
           </div>
-          ${state.pinError ? `<div class="alert-error">${escapeHtml(state.pinError)}</div>` : ""}
+          ${state.pinError ? `<div class="alert-danger">${icon("alert-triangle", "", 15)} <span>${escapeHtml(state.pinError)}</span></div>` : ""}
           <label class="field-group">
-            <span class="field-label">PIN 6 Angka</span>
+            <span class="field-label">PIN Keamanan (6 Angka)</span>
             <input type="password" name="pin" class="input input-pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="••••••" />
           </label>
           ${
@@ -246,7 +265,7 @@ export function renderHouseLoginView(state) {
               : ""
           }
           <button type="submit" class="btn btn-primary btn-block" ${state.mutating ? "disabled" : ""}>
-            ${pinConfigured ? "Buka Mode Bendahara" : "Simpan PIN & Masuk"}
+            ${icon("key", "", 16)} ${pinConfigured ? "Masuk ke Dashboard Bendahara" : "Simpan PIN & Masuk"}
           </button>
           ${
             pinConfigured
@@ -259,9 +278,9 @@ export function renderHouseLoginView(state) {
             ? `
           <form id="resetPinForm" class="card stack-12">
             <div class="h3-title">Atur Ulang PIN Bendahara</div>
-            <p class="muted-sub">Tersedia khusus untuk akun Bendahara/Admin terverifikasi (${escapeHtml(state.user?.email || "")}).</p>
+            <p class="muted-sub">Tersedia khusus akun Bendahara/Admin terverifikasi (${escapeHtml(state.user?.email || "")}).</p>
             <input type="password" name="newPin" class="input input-pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="PIN Baru (6 angka)" />
-            <button type="submit" class="btn btn-gold btn-block">Simpan PIN Baru</button>
+            <button type="submit" class="btn btn-primary btn-block">Simpan PIN Baru</button>
           </form>
         `
             : ""
@@ -274,7 +293,7 @@ export function renderHouseLoginView(state) {
           </div>
           ${
             isTreasurer
-              ? `<input type="search" class="input" id="loginSearchInput" placeholder="Cari nomor rumah atau nama..." value="${escapeHtml(state.loginSearch || "")}" />`
+              ? `<div class="search-input-wrap"><span class="search-icon">${icon("search", "", 15)}</span><input type="search" class="input input-search" id="loginSearchInput" placeholder="Cari nomor rumah atau nama..." value="${escapeHtml(state.loginSearch || "")}" /></div>`
               : ""
           }
           <div class="house-login-grid">${housesHtml}</div>
@@ -285,758 +304,1156 @@ export function renderHouseLoginView(state) {
   `;
 }
 
-function renderTransactionRowHtml(tx, isBendahara) {
-  const isExpense = tx.type === "EXPENSE";
-  const isDues = tx.type === "DUES";
-  const title = isDues
-    ? `${tx.houseId || ""} · ${tx.residentName || "Warga"}`
-    : tx.note || tx.category;
-  const sub = isDues ? tx.note : tx.category;
-  const badge = isExpense ? "KELUAR" : isDues ? "IURAN" : "MASUK";
-  const badgeClass = isExpense ? "is-coral" : isDues ? "is-emerald" : "is-sky";
+function renderDashboardPage(state, meta) {
+  const config = state.ledgerConfig || {};
+  const summary = state.yearSummary || {};
+  const monthDoc = state.monthDoc || { transactions: [] };
+  const month = state.selectedMonth;
+  const year = state.selectedYear;
+  const monthShort = BlokD1Directory.monthNamesShort[month - 1];
+  const monthFull = BlokD1Directory.monthNamesFull[month - 1];
+  const hidden = state.balanceHidden;
+  const scope = state.periodScope || "MONTHLY";
+
+  const balance = computeYearlyBalance(summary);
+  const opening = Number(summary.openingBalance || 0);
+  const monthIncome = Number(summary.monthlyIncome?.[String(month)] || 0);
+  const monthExpense = Number(summary.monthlyExpense?.[String(month)] || 0);
+  const yearIncome = Number(summary.totalDuesIncome || 0) + Number(summary.totalOtherIncome || 0);
+  const yearExpense = Number(summary.totalExpense || 0);
+
+  const dispIncome = scope === "ANNUAL" ? yearIncome : monthIncome;
+  const dispExpense = scope === "ANNUAL" ? yearExpense : monthExpense;
+  const netDelta = dispIncome - dispExpense;
+
+  const paidCount = paidHousesCountForMonth(summary, month);
+  const unpaidCount = 21 - paidCount;
+  const paidPct = Math.round((paidCount / 21) * 100);
+  const monthlyFee = Number(config.monthlyFee || BlokD1Directory.MONTHLY_FEE_IDR);
+  const periodLabel = scope === "ANNUAL" ? `Tahun ${year}` : `${monthFull} ${year}`;
+
+  const fmtRp = (v) => (hidden ? "Rp ••••••" : CurrencyFormat.formatRupiah(v));
+
+  const pendingBanner =
+    meta.isBendahara && state.pendingAccessRequests.length > 0
+      ? `
+      <div class="alert-banner is-warning">
+        <div class="row-gap-12">
+          <span class="icon-badge is-warning">${icon("users", "", 18)}</span>
+          <div>
+            <div class="fw-bold">${state.pendingAccessRequests.length} Permintaan Akses Warga Menunggu</div>
+            <div class="muted-sub">Tinjau akun Google warga baru agar mereka dapat mengakses buku kas Blok D1.</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" data-action="open-approvals">Tinjau Sekarang</button>
+      </div>
+    `
+      : "";
+
+  const myHouseId = meta.ownedHouse;
+  const myPaidThisMonth = myHouseId ? isHousePaidInYear(summary, myHouseId, month) : false;
+  const myPaidMonthsCount = myHouseId && Array.isArray(summary.duesMonths?.[myHouseId]) ? summary.duesMonths[myHouseId].length : 0;
+
+  const wargaSelfBanner =
+    !meta.isBendahara && myHouseId
+      ? `
+      <div class="card row-between-wrap" style="border-left:4px solid ${myPaidThisMonth ? "var(--success)" : "var(--warning)"}">
+        <div class="row-gap-12">
+          <span class="icon-badge ${myPaidThisMonth ? "is-success" : "is-warning"}">${icon(myPaidThisMonth ? "check-circle" : "clock", "", 18)}</span>
+          <div>
+            <div class="fw-bold">Status Iuran Rumah ${escapeHtml(myHouseId)} · ${monthFull} ${year}</div>
+            <div class="muted-sub">
+              ${myPaidThisMonth ? `Sudah Lunas (${CurrencyFormat.formatRupiah(monthlyFee)})` : `Belum Tercatat Lunas (${CurrencyFormat.formatRupiah(monthlyFee)})`}
+              · Total ${myPaidMonthsCount}/12 bulan di ${year}
+            </div>
+          </div>
+        </div>
+        <div class="row-gap-8">
+          <button type="button" class="btn btn-outline btn-sm" data-action="open-qris">${icon("qr-code", "", 14)} Bayar QRIS</button>
+          <button type="button" class="btn btn-primary btn-sm" data-action="confirm-wa">${icon("message-circle", "", 14)} Konfirmasi WA</button>
+        </div>
+      </div>
+    `
+      : "";
+
+  const annList = state.announcements || [];
+  const annHtml =
+    annList.length > 0
+      ? annList
+          .slice(0, 4)
+          .map(
+            (a) => `
+          <div class="ann-card-row">
+            <div class="row-between">
+              <div class="row-gap-6">
+                ${a.pinned ? `<span class="badge badge-warning">${icon("pin", "", 11)} Disematkan</span>` : ""}
+                <span class="badge badge-info">${escapeHtml(a.category || "Info")}</span>
+              </div>
+              ${
+                meta.isBendahara
+                  ? `
+                <div class="row-gap-4">
+                  <button type="button" class="icon-btn-sm" data-action="edit-ann" data-id="${escapeHtml(a.id || a.docId)}" title="Edit">${icon("pencil", "", 13)}</button>
+                  <button type="button" class="icon-btn-sm text-danger" data-action="confirm-del-ann" data-id="${escapeHtml(a.id || a.docId)}" title="Hapus">${icon("trash-2", "", 13)}</button>
+                </div>
+              `
+                  : ""
+              }
+            </div>
+            <div class="fw-semibold" style="margin-top:6px">${escapeHtml(a.title)}</div>
+            <div class="muted-sub" style="margin-top:2px">${escapeHtml(a.body)}</div>
+            <div class="muted-xs" style="margin-top:4px">Oleh ${escapeHtml(a.authorName || "Bendahara")}</div>
+          </div>
+        `
+          )
+          .join("")
+      : `<div class="empty-state compact"><div class="muted-sub">Belum ada pengumuman aktif dari pengurus Blok D1.</div></div>`;
+
+  const recentTxs =
+    scope === "ANNUAL" && Array.isArray(state.yearTransactions)
+      ? state.yearTransactions
+      : monthDoc.transactions || [];
 
   return `
-    <div class="tx-row" data-action="click-tx" data-txid="${escapeHtml(tx.txId)}">
-      <div class="tx-avatar ${badgeClass}">${isExpense ? "↑" : "↓"}</div>
-      <div class="tx-body">
-        <div class="tx-title-row">
-          <span class="fw-bold text-truncate">${escapeHtml(title)}</span>
-          <span class="mini-tag ${badgeClass}">${badge}</span>
-          ${tx.hasReceipt ? `<span class="mini-tag is-gold" title="Ada bukti foto">📎 Struk</span>` : ""}
+    <div class="page-stack">
+      <div class="page-head-row">
+        <div>
+          <h2 class="page-title">Ringkasan Keuangan Blok D1</h2>
+          <p class="page-sub">Periode ${periodLabel} · Tarif iuran ${CurrencyFormat.formatRupiah(monthlyFee)}/rumah/bulan</p>
         </div>
-        <div class="muted-sub text-truncate">${escapeHtml(sub)}${tx.dateMillis ? ` · ${formatShortDate(tx.dateMillis)}` : ""}</div>
+        <div class="row-gap-8 flex-wrap">
+          <div class="segmented-mini">
+            <button type="button" class="seg-mini-btn ${scope === "MONTHLY" ? "is-active" : ""}" data-action="set-period-scope" data-scope="MONTHLY">Bulanan</button>
+            <button type="button" class="seg-mini-btn ${scope === "ANNUAL" ? "is-active" : ""}" data-action="set-period-scope" data-scope="ANNUAL">Tahunan</button>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" data-action="toggle-balance-eye" title="Tampilkan / Sembunyikan Nominal">
+            ${icon(hidden ? "eye-off" : "eye", "", 15)} ${hidden ? "Tampilkan" : "Sembunyikan"}
+          </button>
+          ${
+            meta.isBendahara
+              ? `<button type="button" class="btn btn-primary btn-sm" data-action="open-add-tx">${icon("plus", "", 15)} Catat Transaksi</button>`
+              : `<button type="button" class="btn btn-primary btn-sm" data-action="open-qris">${icon("qr-code", "", 15)} Info Bayar Iuran</button>`
+          }
+        </div>
       </div>
-      <div class="tx-amount ${isExpense ? "text-coral" : "text-emerald"}">
-        ${isExpense ? "-" : "+"}${CurrencyFormat.formatRupiah(tx.amount)}
+
+      ${pendingBanner}
+      ${wargaSelfBanner}
+
+      <div class="kpi-grid-5">
+        <div class="kpi-card is-primary-kpi">
+          <div class="kpi-top">
+            <span class="kpi-label">Total Saldo Kas</span>
+            <span class="icon-badge is-navy">${icon("wallet", "", 17)}</span>
+          </div>
+          <div class="kpi-value">${fmtRp(balance)}</div>
+          <div class="kpi-meta">
+            <span class="badge ${netDelta >= 0 ? "badge-success" : "badge-danger"}">
+              ${netDelta >= 0 ? "+" : ""}${hidden ? "•••" : CurrencyFormat.formatCompactRupiah(netDelta)} (${scope === "ANNUAL" ? year : monthShort})
+            </span>
+            <span class="muted-xs">Saldo awal ${hidden ? "•••" : CurrencyFormat.formatCompactRupiah(opening)}</span>
+          </div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Total Pemasukan</span>
+            <span class="icon-badge is-success">${icon("trending-up", "", 17)}</span>
+          </div>
+          <div class="kpi-value text-success">${fmtRp(dispIncome)}</div>
+          <div class="kpi-meta">
+            <span class="badge badge-success">Iuran & Lainnya</span>
+            <span class="muted-xs">${scope === "ANNUAL" ? `Tahun ${year}` : monthFull}</span>
+          </div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Total Pengeluaran</span>
+            <span class="icon-badge is-danger">${icon("trending-down", "", 17)}</span>
+          </div>
+          <div class="kpi-value text-danger">${fmtRp(dispExpense)}</div>
+          <div class="kpi-meta">
+            <span class="badge badge-danger">${dispIncome > 0 ? `${Math.round((dispExpense / dispIncome) * 100)}% dr masuk` : "0%"}</span>
+            <span class="muted-xs">${scope === "ANNUAL" ? `Tahun ${year}` : monthFull}</span>
+          </div>
+        </div>
+
+        <div class="kpi-card kpi-clickable" data-action="goto-page" data-page="iuran">
+          <div class="kpi-top">
+            <span class="kpi-label">Warga Sudah Bayar</span>
+            <span class="icon-badge is-success">${icon("user-check", "", 17)}</span>
+          </div>
+          <div class="kpi-value">${paidCount} <span class="kpi-unit">/ 21 Rumah</span></div>
+          <div class="kpi-meta">
+            <span class="badge badge-success">${paidPct}% Lunas</span>
+            <span class="muted-xs">${monthShort} ${year}</span>
+          </div>
+        </div>
+
+        <div class="kpi-card kpi-clickable" data-action="goto-page" data-page="iuran">
+          <div class="kpi-top">
+            <span class="kpi-label">Warga Belum Bayar</span>
+            <span class="icon-badge is-warning">${icon("user-x", "", 17)}</span>
+          </div>
+          <div class="kpi-value ${unpaidCount > 0 ? "text-warning" : "text-success"}">${unpaidCount} <span class="kpi-unit">Rumah</span></div>
+          <div class="kpi-meta">
+            <span class="badge ${unpaidCount > 0 ? "badge-warning" : "badge-success"}">${unpaidCount > 0 ? "Perlu Tindak Lanjut" : "Semua Lunas"}</span>
+            <span class="muted-xs">${monthShort} ${year}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="charts-grid-2">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="h3-title">Pemasukan vs Pengeluaran (${year})</div>
+              <div class="muted-sub">Klik batang bulan untuk memilih periode aktif</div>
+            </div>
+          </div>
+          ${renderIncomeExpenseBarChartHtml(summary.monthlyIncome, summary.monthlyExpense, month, hidden)}
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="h3-title">Perkembangan Saldo Kas (${year})</div>
+              <div class="muted-sub">Akumulasi saldo dari Saldo Awal hingga Desember</div>
+            </div>
+          </div>
+          ${renderBalanceTrendAreaChartHtml(summary, month, hidden)}
+        </div>
+      </div>
+
+      <div class="charts-grid-2">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="h3-title">Pembayaran Iuran per Bulan (${year})</div>
+              <div class="muted-sub">Jumlah rumah lunas dari total 21 rumah</div>
+            </div>
+          </div>
+          ${renderDuesCollectionChartHtml(summary, monthlyFee, month, hidden)}
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="h3-title">Komposisi Kas (${year})</div>
+              <div class="muted-sub">Distribusi kategori pengeluaran & sumber dana</div>
+            </div>
+            <div class="segmented-mini">
+              <button type="button" class="seg-mini-btn ${state.donutMode === "EXPENSE" ? "is-active" : ""}" data-action="donut-mode" data-mode="EXPENSE">Pengeluaran</button>
+              <button type="button" class="seg-mini-btn ${state.donutMode === "FUNDS" ? "is-active" : ""}" data-action="donut-mode" data-mode="FUNDS">Sumber Dana</button>
+            </div>
+          </div>
+          ${renderDonutChartHtml(summary, state.donutMode, hidden)}
+        </div>
+      </div>
+
+      <div class="dashboard-bottom-grid">
+        <div class="card stack-12">
+          <div class="card-head">
+            <div>
+              <div class="h3-title">Transaksi Terbaru · ${periodLabel}</div>
+              <div class="muted-sub">Aktivitas pencatatan iuran, pemasukan, dan pengeluaran</div>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" data-action="goto-page" data-page="transaksi">
+              Lihat Seluruh Transaksi ${icon("chevron-right", "", 14)}
+            </button>
+          </div>
+          ${renderRecentTransactionsTable(recentTxs, { isBendahara: meta.isBendahara, balanceHidden: hidden })}
+        </div>
+
+        <div class="card stack-12">
+          <div class="card-head">
+            <div class="row-gap-8">
+              <span class="icon-badge is-navy">${icon("megaphone", "", 16)}</span>
+              <div>
+                <div class="h3-title">Papan Pengumuman</div>
+                <div class="muted-sub">${annList.length} info warga Blok D1</div>
+              </div>
+            </div>
+            ${
+              meta.isBendahara
+                ? `<button type="button" class="btn btn-outline btn-xs" data-action="new-ann">${icon("plus", "", 13)} Buat</button>`
+                : ""
+            }
+          </div>
+          <div class="stack-8">${annHtml}</div>
+        </div>
       </div>
     </div>
   `;
 }
 
-export function renderMainShellView(state) {
+function renderKeuanganPage(state, meta) {
+  const config = state.ledgerConfig || {};
+  const summary = state.yearSummary || {};
+  const year = state.selectedYear;
+  const month = state.selectedMonth;
+  const monthFull = BlokD1Directory.monthNamesFull[month - 1];
+  const hidden = state.balanceHidden;
+  const balance = computeYearlyBalance(summary);
+  const opening = Number(summary.openingBalance || 0);
+  const totalDues = Number(summary.totalDuesIncome || 0);
+  const totalOther = Number(summary.totalOtherIncome || 0);
+  const totalExp = Number(summary.totalExpense || 0);
+  const monthlyFee = Number(config.monthlyFee || BlokD1Directory.MONTHLY_FEE_IDR);
+  const paymentInfo = config.paymentInfo || {};
+  const fmt = (v) => (hidden ? "Rp ••••••" : CurrencyFormat.formatRupiah(v));
+
+  return `
+    <div class="page-stack">
+      <div class="page-head-row">
+        <div>
+          <h2 class="page-title">Keuangan & Kas Blok D1</h2>
+          <p class="page-sub">Pengelolaan saldo kas, tarif iuran, dan rekening pembayaran warga tahun ${year}</p>
+        </div>
+        <div class="row-gap-8">
+          ${
+            meta.isBendahara
+              ? `
+              <button type="button" class="btn btn-outline btn-sm" data-action="open-simple-modal" data-modal="opening-balance">${icon("landmark", "", 15)} Saldo Awal</button>
+              <button type="button" class="btn btn-outline btn-sm" data-action="open-simple-modal" data-modal="monthly-fee">${icon("wallet", "", 15)} Tarif Iuran</button>
+              <button type="button" class="btn btn-primary btn-sm" data-action="open-add-tx">${icon("plus", "", 15)} Catat Kas</button>
+            `
+              : `<button type="button" class="btn btn-primary btn-sm" data-action="open-qris">${icon("qr-code", "", 15)} Lihat QRIS & Rekening</button>`
+          }
+        </div>
+      </div>
+
+      <div class="kpi-grid-4">
+        <div class="kpi-card is-primary-kpi">
+          <div class="kpi-label">Saldo Kas Akhir (${year})</div>
+          <div class="kpi-value">${fmt(balance)}</div>
+          <div class="muted-xs">Saldo awal + Pemasukan - Pengeluaran</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Saldo Awal Tahun ${year}</div>
+          <div class="kpi-value">${fmt(opening)}</div>
+          <div class="muted-xs">Bawaan kas tahun sebelumnya</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Total Iuran & Masuk (${year})</div>
+          <div class="kpi-value text-success">${fmt(totalDues + totalOther)}</div>
+          <div class="muted-xs">Iuran ${fmt(totalDues)} · Lain ${fmt(totalOther)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Total Pengeluaran (${year})</div>
+          <div class="kpi-value text-danger">${fmt(totalExp)}</div>
+          <div class="muted-xs">Operasional & pemeliharaan blok</div>
+        </div>
+      </div>
+
+      <div class="charts-grid-2">
+        <div class="card stack-12">
+          <div class="card-head">
+            <div class="row-gap-8">
+              <span class="icon-badge is-navy">${icon("qr-code", "", 17)}</span>
+              <div>
+                <div class="h3-title">Rekening & QRIS Pembayaran Iuran</div>
+                <div class="muted-sub">Tarif wajib: ${CurrencyFormat.formatRupiah(monthlyFee)} / rumah / bulan</div>
+              </div>
+            </div>
+            ${
+              meta.isBendahara
+                ? `<button type="button" class="btn btn-outline btn-xs" data-action="open-edit-payment">${icon("pencil", "", 13)} Ubah</button>`
+                : ""
+            }
+          </div>
+          <div class="kv-box">
+            <div><span>Bank / E-Wallet</span><strong>${escapeHtml(paymentInfo.bankName || "Belum diatur")}</strong></div>
+            <div>
+              <span>No. Rekening</span>
+              <strong>
+                ${escapeHtml(paymentInfo.accountNumber || "-")}
+                ${paymentInfo.accountNumber ? `<button type="button" class="btn btn-outline btn-xs" data-action="copy-text" data-text="${escapeHtml(paymentInfo.accountNumber)}" style="margin-left:6px">${icon("copy", "", 12)} Salin</button>` : ""}
+              </strong>
+            </div>
+            <div><span>Atas Nama</span><strong>${escapeHtml(paymentInfo.accountHolder || "-")}</strong></div>
+            ${paymentInfo.ewalletNote ? `<div><span>Catatan</span><strong>${escapeHtml(paymentInfo.ewalletNote)}</strong></div>` : ""}
+          </div>
+          <div class="row-gap-8">
+            <button type="button" class="btn btn-primary btn-sm" data-action="open-qris">${icon("qr-code", "", 15)} Tampilkan QRIS</button>
+            ${
+              !meta.isBendahara
+                ? `<button type="button" class="btn btn-outline btn-sm" data-action="confirm-wa">${icon("message-circle", "", 15)} Konfirmasi Transfer</button>`
+                : ""
+            }
+          </div>
+        </div>
+
+        <div class="card stack-12">
+          <div class="card-head">
+            <div>
+              <div class="h3-title">Komposisi Pengeluaran & Dana (${year})</div>
+              <div class="muted-sub">Ringkasan distribusi keuangan tahun berjalan</div>
+            </div>
+            <div class="segmented-mini">
+              <button type="button" class="seg-mini-btn ${state.donutMode === "EXPENSE" ? "is-active" : ""}" data-action="donut-mode" data-mode="EXPENSE">Pengeluaran</button>
+              <button type="button" class="seg-mini-btn ${state.donutMode === "FUNDS" ? "is-active" : ""}" data-action="donut-mode" data-mode="FUNDS">Dana</button>
+            </div>
+          </div>
+          ${renderDonutChartHtml(summary, state.donutMode, hidden)}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div class="h3-title">Perkembangan Saldo Kas Bulanan (${year})</div>
+            <div class="muted-sub">Periode fokus: ${monthFull} ${year}</div>
+          </div>
+        </div>
+        ${renderBalanceTrendAreaChartHtml(summary, month, hidden)}
+      </div>
+    </div>
+  `;
+}
+
+function renderTransaksiPage(state, meta) {
+  const scope = state.periodScope || "MONTHLY";
+  const monthFull = BlokD1Directory.monthNamesFull[state.selectedMonth - 1];
+  const txs =
+    scope === "ANNUAL"
+      ? state.yearTransactions || []
+      : state.monthDoc?.transactions || [];
+
+  return `
+    <div class="page-stack">
+      <div class="page-head-row">
+        <div>
+          <h2 class="page-title">Buku Transaksi Kas</h2>
+          <p class="page-sub">Catatan lengkap mutasi pemasukan, iuran warga, dan pengeluaran (${scope === "ANNUAL" ? `Tahun ${state.selectedYear}` : `${monthFull} ${state.selectedYear}`})</p>
+        </div>
+        <div class="row-gap-8 flex-wrap">
+          <div class="segmented-mini">
+            <button type="button" class="seg-mini-btn ${scope === "MONTHLY" ? "is-active" : ""}" data-action="set-period-scope" data-scope="MONTHLY">Bulanan</button>
+            <button type="button" class="seg-mini-btn ${scope === "ANNUAL" ? "is-active" : ""}" data-action="set-period-scope" data-scope="ANNUAL">Tahunan</button>
+          </div>
+          ${
+            meta.isBendahara
+              ? `<button type="button" class="btn btn-primary btn-sm" data-action="open-add-tx">${icon("plus", "", 15)} Catat Transaksi</button>`
+              : ""
+          }
+        </div>
+      </div>
+
+      ${renderFullTransactionsTable({
+        txs,
+        periodScope: scope,
+        selectedMonth: state.selectedMonth,
+        selectedYear: state.selectedYear,
+        filterType: state.txFilterType || "ALL",
+        filterCategory: state.txFilterCategory || "ALL",
+        search: state.txSearch || "",
+        sortBy: state.txSortBy || "date",
+        sortDir: state.txSortDir || "desc",
+        page: state.txPage || 1,
+        pageSize: state.txPageSize || 10,
+        isBendahara: meta.isBendahara,
+        balanceHidden: state.balanceHidden,
+        loading: scope === "ANNUAL" && state.yearTransactionsLoading
+      })}
+    </div>
+  `;
+}
+
+function renderWargaPage(state, meta) {
+  const config = state.ledgerConfig || {};
+  const summary = state.yearSummary || {};
+  const linkedCount = BlokD1Directory.houseIds.filter((id) => Boolean(config.houseOwnerUids?.[id])).length;
+  const phoneCount = BlokD1Directory.houseIds.filter((id) => Boolean(config.residentPhones?.[id])).length;
+  const historyList = state.tenantHistory || [];
+
+  return `
+    <div class="page-stack">
+      <div class="page-head-row">
+        <div>
+          <h2 class="page-title">Direktori Warga Blok D1 (No. 1–21)</h2>
+          <p class="page-sub">Data penghuni terdaftar, nomor WhatsApp, dan verifikasi akun Google warga</p>
+        </div>
+        ${
+          meta.isBendahara
+            ? `
+            <div class="row-gap-8 flex-wrap">
+              <button type="button" class="btn btn-outline btn-sm" data-action="sync-directory">${icon("refresh-cw", "", 15)} Sinkron Kontak Default</button>
+              <button type="button" class="btn btn-primary btn-sm" data-action="open-approvals">${icon("user-check", "", 15)} Persetujuan (${state.pendingAccessRequests.length})</button>
+            </div>
+          `
+            : ""
+        }
+      </div>
+
+      <div class="kpi-grid-3">
+        <div class="kpi-card">
+          <div class="kpi-label">Total Rumah Terdaftar</div>
+          <div class="kpi-value">21 <span class="kpi-unit">Rumah</span></div>
+          <div class="muted-xs">Blok D1-01 s/d D1-21</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Akun Google Terverifikasi</div>
+          <div class="kpi-value text-success">${linkedCount} <span class="kpi-unit">/ 21</span></div>
+          <div class="muted-xs">Disetujui Bendahara</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Kontak WhatsApp Aktif</div>
+          <div class="kpi-value">${phoneCount} <span class="kpi-unit">/ 21</span></div>
+          <div class="muted-xs">Untuk pengingat iuran & info</div>
+        </div>
+      </div>
+
+      ${renderResidentsDataTable({
+        ledgerConfig: config,
+        yearSummary: summary,
+        selectedYear: state.selectedYear,
+        selectedMonth: state.selectedMonth,
+        search: state.resSearch || "",
+        filterAccount: state.resFilterAccount || "ALL",
+        sortBy: state.resSortBy || "id",
+        sortDir: state.resSortDir || "asc",
+        page: state.resPage || 1,
+        pageSize: state.resPageSize || 10,
+        isBendahara: meta.isBendahara,
+        ownedHouseId: meta.ownedHouse
+      })}
+
+      <div class="card stack-10">
+        <div class="card-head">
+          <div>
+            <div class="h3-title">Arsip Pergantian Penghuni / Pengontrak</div>
+            <div class="muted-sub">Riwayat penghuni sebelumnya yang tersimpan oleh Bendahara</div>
+          </div>
+        </div>
+        ${
+          historyList.length > 0
+            ? `<div class="stack-8">${historyList
+                .slice(0, 12)
+                .map(
+                  (h) => `
+                <div class="history-item">
+                  <div>
+                    <div class="fw-semibold"><span class="house-badge">${escapeHtml(h.houseId)}</span> ${escapeHtml(h.residentName)}</div>
+                    <div class="muted-xs" style="margin-top:3px">${escapeHtml(h.periodLabel || "Riwayat lama")}${h.phone ? ` · ${escapeHtml(h.phone)}` : ""}${h.note ? ` · ${escapeHtml(h.note)}` : ""}</div>
+                  </div>
+                  ${
+                    meta.isBendahara
+                      ? `<button type="button" class="icon-btn-sm text-danger" data-action="confirm-delete-tenant" data-id="${escapeHtml(h.id || h.docId)}" title="Hapus arsip">${icon("trash-2", "", 14)}</button>`
+                      : ""
+                  }
+                </div>
+              `
+                )
+                .join("")}</div>`
+            : `<div class="muted-note">Belum ada arsip pergantian penghuni.</div>`
+        }
+      </div>
+    </div>
+  `;
+}
+
+function renderIuranPage(state, meta) {
+  const config = state.ledgerConfig || {};
+  const summary = state.yearSummary || {};
+  const txs = state.monthDoc?.transactions || [];
+  const month = state.selectedMonth;
+  const year = state.selectedYear;
+  const monthFull = BlokD1Directory.monthNamesFull[month - 1];
+  const monthlyFee = Number(config.monthlyFee || BlokD1Directory.MONTHLY_FEE_IDR);
+  const paidCount = paidHousesCountForMonth(summary, month);
+  const unpaidCount = 21 - paidCount;
+
+  const viewMode = state.duesViewMode || "LIST";
+  const filter = state.duesFilter || "ALL";
+  const q = (state.duesSearch || "").trim().toLowerCase();
+  const residents = BlokD1Directory.orderedResidents(config);
+  const filtered = residents.filter(([id, name]) => {
+    const paid = isHousePaidInYear(summary, id, month);
+    const phone = config.residentPhones?.[id] || "";
+    if (filter === "PAID" && !paid) return false;
+    if (filter === "UNPAID" && paid) return false;
+    if (q && !id.toLowerCase().includes(q) && !name.toLowerCase().includes(q) && !phone.toLowerCase().includes(q)) {
+      return false;
+    }
+    return true;
+  });
+
+  let bodyHtml = "";
+  if (viewMode === "LIST") {
+    const rowsHtml = filtered
+      .map(([id, name]) => {
+        const paid = isHousePaidInYear(summary, id, month);
+        const isSelf = meta.ownedHouse === id;
+        const dots = BlokD1Directory.monthNamesShort
+          .map((_, idx) => {
+            const p = isHousePaidInYear(summary, id, idx + 1);
+            return `<span class="dot-12 ${p ? "is-paid" : ""} ${idx + 1 === month ? "is-cur" : ""}" title="${BlokD1Directory.monthNamesShort[idx]}: ${p ? "Lunas" : "Belum"}"></span>`;
+          })
+          .join("");
+        return `
+          <tr>
+            <td><span class="house-badge">${id}</span></td>
+            <td>
+              <div class="fw-semibold">${escapeHtml(name)} ${isSelf ? `<span class="badge badge-navy" style="margin-left:4px">Saya</span>` : ""}</div>
+            </td>
+            <td><div class="dots-strip">${dots}</div></td>
+            <td>
+              <span class="badge ${paid ? "badge-success" : "badge-warning"}">
+                ${paid ? "Sudah Bayar" : "Belum Bayar"}
+              </span>
+            </td>
+            <td class="text-right">
+              <div class="row-actions">
+                <button type="button" class="btn btn-outline btn-xs" data-action="open-house" data-house="${id}">Detail</button>
+                ${
+                  meta.isBendahara
+                    ? `<button type="button" class="btn btn-xs ${paid ? "btn-outline" : "btn-success"}" data-action="quick-toggle-dues" data-house="${id}" data-name="${escapeHtml(name)}" data-mark="${paid ? "0" : "1"}">${paid ? "Batalkan" : "Tandai Lunas"}</button>`
+                    : ""
+                }
+              </div>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    const mobileCards = filtered
+      .map(([id, name]) => {
+        const paid = isHousePaidInYear(summary, id, month);
+        return `
+          <div class="mobile-list-card">
+            <div class="row-between">
+              <div class="row-gap-8">
+                <span class="house-badge">${id}</span>
+                <span class="fw-semibold">${escapeHtml(name)}</span>
+              </div>
+              <span class="badge ${paid ? "badge-success" : "badge-warning"}">${paid ? "Lunas" : "Belum"}</span>
+            </div>
+            <div class="row-between" style="margin-top:8px">
+              <button type="button" class="btn btn-outline btn-xs" data-action="open-house" data-house="${id}">Riwayat & Bayar</button>
+              ${
+                meta.isBendahara
+                  ? `<button type="button" class="btn btn-xs ${paid ? "btn-outline" : "btn-success"}" data-action="quick-toggle-dues" data-house="${id}" data-name="${escapeHtml(name)}" data-mark="${paid ? "0" : "1"}">${paid ? "Batalkan" : "Tandai Lunas"}</button>`
+                  : ""
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    bodyHtml = `
+      <div class="card">
+        <div class="table-toolbar">
+          <div class="table-toolbar-left">
+            <div class="search-input-wrap">
+              <span class="search-icon">${icon("search", "", 15)}</span>
+              <input type="search" id="duesSearchInput" class="input input-search" placeholder="Cari rumah, nama warga, no HP..." value="${escapeHtml(state.duesSearch || "")}" />
+            </div>
+            <div class="chip-row">
+              <button type="button" class="chip ${filter === "ALL" ? "is-active" : ""}" data-action="dues-filter" data-filter="ALL">Semua (21)</button>
+              <button type="button" class="chip ${filter === "PAID" ? "is-active" : ""}" data-action="dues-filter" data-filter="PAID">Lunas (${paidCount})</button>
+              <button type="button" class="chip ${filter === "UNPAID" ? "is-active" : ""}" data-action="dues-filter" data-filter="UNPAID">Belum (${unpaidCount})</button>
+            </div>
+          </div>
+        </div>
+
+        ${
+          filtered.length === 0
+            ? `<div class="empty-state"><div class="fw-semibold">Tidak ada data rumah sesuai filter</div></div>`
+            : `
+              <div class="table-responsive desktop-only-table">
+                <table class="saas-table">
+                  <thead>
+                    <tr>
+                      <th>Rumah</th>
+                      <th>Penghuni</th>
+                      <th>Progres ${year} (Jan–Des)</th>
+                      <th>Status ${monthFull}</th>
+                      <th class="text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>${rowsHtml}</tbody>
+                </table>
+              </div>
+              <div class="mobile-cards-list">${mobileCards}</div>
+            `
+        }
+      </div>
+    `;
+  } else if (viewMode === "MATRIX") {
+    const headerCols = BlokD1Directory.monthNamesShort.map((m) => `<th>${m}</th>`).join("");
+    const rowsHtml = residents
+      .map(([id, name]) => {
+        const cells = BlokD1Directory.monthNamesShort
+          .map((_, idx) => {
+            const m = idx + 1;
+            const paid = isHousePaidInYear(summary, id, m);
+            return `
+              <td>
+                <button type="button" class="matrix-cell ${paid ? "is-paid" : ""}" ${meta.isBendahara ? `data-action="matrix-toggle" data-house="${id}" data-name="${escapeHtml(name)}" data-month="${m}" data-mark="${paid ? "0" : "1"}"` : `data-action="open-house" data-house="${id}"`} title="${id} ${BlokD1Directory.monthNamesShort[idx]}: ${paid ? "Lunas" : "Belum"}">
+                  ${paid ? "✓" : "·"}
+                </button>
+              </td>
+            `;
+          })
+          .join("");
+        return `
+          <tr>
+            <td class="matrix-sticky-col" data-action="open-house" data-house="${id}">
+              <div class="fw-bold">${id}</div>
+              <div class="muted-xs text-truncate">${escapeHtml(name)}</div>
+            </td>
+            ${cells}
+          </tr>
+        `;
+      })
+      .join("");
+
+    bodyHtml = `
+      <div class="card matrix-scroll">
+        <table class="matrix-table">
+          <thead><tr><th class="matrix-sticky-col">Rumah</th>${headerCols}</tr></thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    `;
+  } else if (viewMode === "GRID") {
+    bodyHtml = `
+      <div class="card">
+        <div class="denah-grid">
+          ${residents
+            .map(([id, name]) => {
+              const paid = isHousePaidInYear(summary, id, month);
+              return `
+                <button type="button" class="denah-tile ${paid ? "is-paid" : ""}" data-action="open-house" data-house="${id}">
+                  <span class="fw-bold">${id}</span>
+                  <span class="muted-xs text-truncate">${escapeHtml(name)}</span>
+                  <span class="denah-status">${paid ? "Lunas" : "Belum Bayar"}</span>
+                </button>
+              `;
+            })
+            .join("")}
+        </div>
+      </div>
+    `;
+  } else {
+    const duesEvents = txs
+      .filter((t) => t.type === "DUES")
+      .map((t) => ({
+        title: `${t.houseId} (${t.residentName}) membayar iuran`,
+        sub: `${t.dateMillis ? formatShortDate(t.dateMillis) : monthFull} · ${CurrencyFormat.formatRupiah(t.amount)}`,
+        houseId: t.houseId
+      }));
+    bodyHtml = `
+      <div class="card stack-10">
+        <div class="h3-title">Aktivitas Pembayaran Iuran · ${monthFull} ${year}</div>
+        ${
+          duesEvents.length > 0
+            ? duesEvents
+                .map(
+                  (ev) => `
+              <div class="activity-row" data-action="open-house" data-house="${escapeHtml(ev.houseId)}">
+                <span class="icon-badge is-success">${icon("check", "", 15)}</span>
+                <div>
+                  <div class="fw-semibold">${escapeHtml(ev.title)}</div>
+                  <div class="muted-xs">${escapeHtml(ev.sub)}</div>
+                </div>
+              </div>
+            `
+                )
+                .join("")
+            : `<div class="empty-state compact"><div class="muted-sub">Belum ada pembayaran iuran tercatat di ${monthFull} ${year}.</div></div>`
+        }
+      </div>
+    `;
+  }
+
+  return `
+    <div class="page-stack">
+      <div class="page-head-row">
+        <div>
+          <h2 class="page-title">Iuran Warga Blok D1</h2>
+          <p class="page-sub">Monitoring pembayaran iuran wajib ${CurrencyFormat.formatRupiah(monthlyFee)}/bulan · ${monthFull} ${year}</p>
+        </div>
+        <div class="row-gap-8 flex-wrap">
+          ${
+            meta.isBendahara
+              ? `<button type="button" class="btn btn-outline btn-sm" data-action="share-unpaid-wa">${icon("message-circle", "", 15)} Kirim Pengingat WA (${unpaidCount})</button>`
+              : `<button type="button" class="btn btn-primary btn-sm" data-action="open-qris">${icon("qr-code", "", 15)} Bayar Iuran / QRIS</button>`
+          }
+        </div>
+      </div>
+
+      <div class="kpi-grid-3">
+        <div class="kpi-card">
+          <div class="kpi-label">Sudah Bayar (${monthFull})</div>
+          <div class="kpi-value text-success">${paidCount} / 21 Rumah</div>
+          <div class="muted-xs">Terkumpul ${CurrencyFormat.formatRupiah(paidCount * monthlyFee)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Belum Bayar (${monthFull})</div>
+          <div class="kpi-value ${unpaidCount > 0 ? "text-warning" : "text-success"}">${unpaidCount} Rumah</div>
+          <div class="muted-xs">Potensi ${CurrencyFormat.formatRupiah(unpaidCount * monthlyFee)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Total Target Bulanan</div>
+          <div class="kpi-value">${CurrencyFormat.formatRupiah(21 * monthlyFee)}</div>
+          <div class="muted-xs">21 rumah × ${CurrencyFormat.formatRupiah(monthlyFee)}</div>
+        </div>
+      </div>
+
+      <div class="chip-row">
+        <button type="button" class="chip ${viewMode === "LIST" ? "is-active" : ""}" data-action="dues-view" data-mode="LIST">${icon("list", "", 14)} Daftar Bulan Ini</button>
+        <button type="button" class="chip ${viewMode === "MATRIX" ? "is-active" : ""}" data-action="dues-view" data-mode="MATRIX">${icon("table", "", 14)} Matriks 12 Bulan</button>
+        <button type="button" class="chip ${viewMode === "GRID" ? "is-active" : ""}" data-action="dues-view" data-mode="GRID">${icon("grid", "", 14)} Denah Blok</button>
+        <button type="button" class="chip ${viewMode === "ACTIVITY" ? "is-active" : ""}" data-action="dues-view" data-mode="ACTIVITY">${icon("clock", "", 14)} Riwayat Bulan Ini</button>
+      </div>
+
+      ${bodyHtml}
+    </div>
+  `;
+}
+
+function renderLaporanPage(state, meta) {
   const config = state.ledgerConfig || {};
   const summary = state.yearSummary || {};
   const monthDoc = state.monthDoc || { transactions: [] };
-  const txs = monthDoc.transactions || [];
   const month = state.selectedMonth;
   const year = state.selectedYear;
-  const monthShort = BlokD1Directory.monthNamesShort[month - 1];
   const monthFull = BlokD1Directory.monthNamesFull[month - 1];
-  const isBendahara = state.sessionRole?.kind === "bendahara";
-  const canSwitchRole = isUserAuthorizedTreasurer(config, state.user?.uid, state.user?.email);
-  const roleLabel = isBendahara ? "Bendahara" : state.sessionRole?.houseId || "Warga";
-
   const balance = computeYearlyBalance(summary);
   const monthIncome = Number(summary.monthlyIncome?.[String(month)] || 0);
   const monthExpense = Number(summary.monthlyExpense?.[String(month)] || 0);
   const netCashflow = monthIncome - monthExpense;
   const paidCount = paidHousesCountForMonth(summary, month);
-  const monthlyFee = Number(config.monthlyFee || BlokD1Directory.MONTHLY_FEE_IDR);
-  const paymentInfo = config.paymentInfo || {};
+  const hidden = state.balanceHidden;
+  const fmt = (v) => (hidden ? "Rp ••••••" : CurrencyFormat.formatRupiah(v));
 
-  let tabContentHtml = "";
-
-  if (state.activeTab === 0) {
-    // TAB 0: RINGKASAN
-    const hidden = state.balanceHidden;
-    const netChipText = hidden
-      ? "•••"
-      : netCashflow > 0
-        ? `+${CurrencyFormat.formatCompactRupiah(netCashflow)} ${monthShort}`
-        : netCashflow < 0
-          ? `${CurrencyFormat.formatCompactRupiah(netCashflow)} ${monthShort}`
-          : `Impas ${monthShort}`;
-
-    const monarchNetText = hidden
-      ? "Rp •••••"
-      : netCashflow > 0
-        ? `+${CurrencyFormat.formatRupiah(netCashflow)}`
-        : CurrencyFormat.formatRupiah(netCashflow);
-
-    const totalFlow = Math.max(1, monthIncome + monthExpense);
-    const incomePct = Math.round((monthIncome / totalFlow) * 100);
-    const duesPct = Math.round((paidCount / 21) * 100);
-
-    const quickActions = isBendahara
-      ? [
-          { label: "Catat Kas", icon: "+", cls: "qa-gold", action: "open-add-tx" },
-          { label: "Tandai Iuran", icon: "✓", cls: "qa-emerald", action: "goto-tab", arg: "1" },
-          { label: "Bagikan WA", icon: "↗", cls: "qa-sky", action: "share-text-report" },
-          { label: "Panel Admin", icon: "⚙", cls: "qa-purple", action: "open-admin" }
-        ]
-      : [
-          { label: paymentInfo.hasQris ? "Bayar QRIS" : "Rekening", icon: "⊞", cls: "qa-gold", action: "open-qris" },
-          { label: "Konfirmasi", icon: "💬", cls: "qa-emerald", action: "confirm-wa" },
-          { label: "21 Rumah", icon: "🏘", cls: "qa-purple", action: "goto-tab", arg: "1" },
-          { label: "Mutasi", icon: "🧾", cls: "qa-sky", action: "goto-tab", arg: "2" }
-        ];
-
-    const pendingBanner =
-      isBendahara && state.pendingAccessRequests.length > 0
-        ? `
-        <div class="card border-gold row-between-wrap">
-          <div>
-            <div class="fw-bold">${state.pendingAccessRequests.length} Permintaan Akses Warga Baru</div>
-            <div class="muted-sub">Tinjau akun Google warga sebelum mereka dapat membuka buku kas.</div>
-          </div>
-          <button type="button" class="btn btn-primary btn-sm" data-action="open-approvals">Tinjau & Setujui</button>
+  return `
+    <div class="page-stack">
+      <div class="page-head-row">
+        <div>
+          <h2 class="page-title">Laporan Keuangan Kas</h2>
+          <p class="page-sub">Rekonsiliasi tahunan ${year} & ringkasan posisi kas bulan ${monthFull} ${year}</p>
         </div>
-      `
-        : "";
-
-    const annList = state.announcements || [];
-    const annHtml =
-      annList.length > 0
-        ? annList
-            .slice(0, 4)
-            .map(
-              (a) => `
-            <div class="ann-item">
-              <div class="row-between">
-                <div class="row-gap-6">
-                  ${a.pinned ? `<span class="mini-tag is-gold">📌 Disematkan</span>` : ""}
-                  <span class="mini-tag is-sky">${escapeHtml(a.category || "Info")}</span>
-                </div>
-                ${
-                  isBendahara
-                    ? `
-                  <div class="row-gap-4">
-                    <button type="button" class="icon-btn-sm" data-action="edit-ann" data-id="${escapeHtml(a.id || a.docId)}" title="Edit">✎</button>
-                    <button type="button" class="icon-btn-sm text-coral" data-action="del-ann" data-id="${escapeHtml(a.id || a.docId)}" title="Hapus">🗑</button>
-                  </div>
-                `
-                    : ""
-                }
-              </div>
-              <div class="fw-bold">${escapeHtml(a.title)}</div>
-              <div class="body-muted">${escapeHtml(a.body)}</div>
-              <div class="muted-sub">Oleh ${escapeHtml(a.authorName || "Bendahara")}</div>
-            </div>
-          `
-            )
-            .join("")
-        : `<div class="muted-note">Belum ada pengumuman. Info jadwal kerja bakti, rapat, atau keamanan blok akan tampil di sini.</div>`;
-
-    const recentTxsHtml =
-      txs.length > 0
-        ? txs.slice(0, 5).map((t) => renderTransactionRowHtml(t, isBendahara)).join("")
-        : `<div class="muted-note">Belum ada mutasi tercatat untuk ${monthFull} ${year}.</div>`;
-
-    tabContentHtml = `
-      <div class="tab-stack">
-        <div class="hero-card">
-          <div class="hero-top">
-            <div class="hero-left">
-              <div class="row-gap-8">
-                <span class="hero-pocket-pill">👛 Kantong Utama · ${year}</span>
-                <button type="button" class="hero-eye-btn" data-action="toggle-balance-eye" title="Tampilkan / Sembunyikan Saldo">
-                  ${hidden ? "🙈" : "👁"}
-                </button>
-              </div>
-              <div class="hero-balance">${hidden ? "Rp ••••••••" : CurrencyFormat.formatRupiah(balance)}</div>
-              <div class="row-gap-8">
-                <span class="hero-net-chip ${netCashflow >= 0 ? "is-pos" : "is-neg"}">${netChipText}</span>
-                <span class="hero-fee-label">Iuran ${CurrencyFormat.formatCompactRupiah(monthlyFee)}/bln</span>
-              </div>
-            </div>
-            ${renderHeroProgressRingSvg(paidCount)}
-          </div>
-
-          <div class="hero-pockets-grid">
-            <div class="hero-mini-pocket">
-              <span class="pocket-arrow is-in">↓</span>
-              <div>
-                <div class="pocket-label">Kantong Masuk (${monthShort})</div>
-                <div class="pocket-val">${hidden ? "Rp •••••" : CurrencyFormat.formatRupiah(monthIncome)}</div>
-              </div>
-            </div>
-            <div class="hero-mini-pocket">
-              <span class="pocket-arrow is-out">↑</span>
-              <div>
-                <div class="pocket-label">Kantong Keluar (${monthShort})</div>
-                <div class="pocket-val">${hidden ? "Rp •••••" : CurrencyFormat.formatRupiah(monthExpense)}</div>
-              </div>
-            </div>
-          </div>
-
-          <div class="hero-cta-row">
-            <button type="button" class="btn btn-gold flex-1" data-action="share-text-report">↗ Bagikan Rekap</button>
-            ${
-              canSwitchRole
-                ? `<button type="button" class="btn btn-glass flex-1" data-action="switch-role">⇄ Ganti Mode</button>`
-                : ""
-            }
-          </div>
+        <div class="row-gap-8 flex-wrap">
+          <button type="button" class="btn btn-outline btn-sm" data-action="export-tx-csv">${icon("file-spreadsheet", "", 15)} Ekspor CSV</button>
+          <button type="button" class="btn btn-outline btn-sm" data-action="share-text-report">${icon("share-2", "", 15)} Bagikan Rekap WA</button>
+          <button type="button" class="btn btn-primary btn-sm" data-action="print-pdf-report">${icon("printer", "", 15)} Cetak / PDF</button>
         </div>
+      </div>
 
-        <div class="quick-actions-grid">
-          ${quickActions
-            .map(
-              (qa) => `
-            <button type="button" class="qa-btn" data-action="${qa.action}" ${qa.arg ? `data-arg="${qa.arg}"` : ""}>
-              <span class="qa-circle ${qa.cls}">${qa.icon}</span>
-              <span class="qa-label">${qa.label}</span>
-            </button>
-          `
-            )
-            .join("")}
-        </div>
-
-        <div class="monarch-grid">
-          <button type="button" class="card monarch-widget" data-action="goto-tab" data-arg="1">
-            <div class="row-between w-full">
-              <span class="muted-sub fw-bold">Iuran ${monthShort}</span>
-              <span class="text-emerald">✓</span>
+      <div class="charts-grid-2">
+        <div class="card stack-10">
+          <div class="card-head">
+            <div>
+              <div class="h3-title">Rekonsiliasi Tahunan (${year})</div>
+              <div class="muted-sub">Penanggung jawab: ${escapeHtml(config.treasurerName || "Bendahara Blok D1")}</div>
             </div>
-            <div class="monarch-val">${paidCount} / 21 Rumah</div>
-            <div class="progress-track"><div class="progress-fill is-emerald" style="width:${duesPct}%"></div></div>
-            <div class="muted-sub">${CurrencyFormat.formatCompactRupiah(paidCount * monthlyFee)} dr ${CurrencyFormat.formatCompactRupiah(21 * monthlyFee)}</div>
-          </button>
-
-          <button type="button" class="card monarch-widget" data-action="goto-tab" data-arg="2">
-            <div class="row-between w-full">
-              <span class="muted-sub fw-bold">Arus Kas ${monthShort}</span>
-              <span class="${netCashflow >= 0 ? "text-emerald" : "text-coral"}">${netCashflow >= 0 ? "↗" : "↘"}</span>
-            </div>
-            <div class="monarch-val ${netCashflow > 0 ? "text-emerald" : netCashflow < 0 ? "text-coral" : ""}">${monarchNetText}</div>
-            <div class="progress-track"><div class="progress-fill ${netCashflow >= 0 ? "is-emerald" : "is-coral"}" style="width:${incomePct}%"></div></div>
-            <div class="muted-sub">+${hidden ? "•••" : CurrencyFormat.formatCompactRupiah(monthIncome)} · -${hidden ? "•••" : CurrencyFormat.formatCompactRupiah(monthExpense)}</div>
-          </button>
-        </div>
-
-        <div class="card install-banner-card">
-          <div class="row-between-wrap">
-            <div class="row-gap-10">
-              <img src="./assets/logo_blok_d1.png" alt="Logo" class="avatar-38" />
-              <div>
-                <div class="fw-bold">Instal Aplikasi Kas Blok D1</div>
-                <div class="muted-sub">Pasang versi Web App ke Layar Utama atau unduh file APK Android.</div>
-              </div>
-            </div>
-            ${resolveInstallBannerButton(state)}
+            <span class="badge badge-success">Tersinkron</span>
           </div>
-        </div>
-
-        ${pendingBanner}
-
-        <div class="card stack-12">
-          <div class="row-between">
-            <div class="row-gap-10">
-              <span class="badge-circle bg-gold-soft">📢</span>
-              <div>
-                <div class="h3-title">Papan Pengumuman Blok D1</div>
-                <div class="muted-sub">${annList.length} info untuk warga</div>
-              </div>
-            </div>
-            ${
-              isBendahara
-                ? `<button type="button" class="btn btn-outline btn-sm" data-action="new-ann">+ Buat</button>`
-                : ""
-            }
+          <div class="ledger-lines">
+            <div class="ledger-line"><span>Saldo Awal Tahun (${year})</span><strong>${fmt(summary.openingBalance || 0)}</strong></div>
+            <div class="ledger-line"><span>(+) Total Iuran Wajib Warga</span><strong class="text-success">${fmt(summary.totalDuesIncome || 0)}</strong></div>
+            <div class="ledger-line"><span>(+) Total Pemasukan Lain</span><strong class="text-success">${fmt(summary.totalOtherIncome || 0)}</strong></div>
+            <div class="ledger-line"><span>(-) Total Pengeluaran</span><strong class="text-danger">${fmt(summary.totalExpense || 0)}</strong></div>
+            <div class="ledger-line is-total"><span>Saldo Kas Akhir</span><strong>${fmt(balance)}</strong></div>
           </div>
-          ${annHtml}
-        </div>
-
-        <div class="stack-10">
-          <div class="row-between-wrap">
-            <div class="h3-title">Analisis Keuangan</div>
-            <div class="segmented-mini">
-              <button type="button" class="seg-mini-btn ${state.chartMode === "BAR" ? "is-active" : ""}" data-action="chart-mode" data-mode="BAR">Arus Kas</button>
-              <button type="button" class="seg-mini-btn ${state.chartMode === "DONUT" ? "is-active" : ""}" data-action="chart-mode" data-mode="DONUT">Komposisi</button>
-            </div>
-          </div>
-          <div class="card">
-            ${
-              state.chartMode === "BAR"
-                ? renderMonthlyBarChartHtml(summary.monthlyIncome, summary.monthlyExpense, month, hidden)
-                : `
-                <div class="row-between" style="margin-bottom:10px">
-                  <span class="fw-bold">Komposisi Kantong</span>
-                  <div class="segmented-mini">
-                    <button type="button" class="seg-mini-btn ${state.donutMode === "EXPENSE" ? "is-active" : ""}" data-action="donut-mode" data-mode="EXPENSE">Keluar</button>
-                    <button type="button" class="seg-mini-btn ${state.donutMode === "FUNDS" ? "is-active" : ""}" data-action="donut-mode" data-mode="FUNDS">Dana</button>
-                  </div>
-                </div>
-                ${renderDonutChartHtml(summary, state.donutMode, hidden)}
-              `
-            }
-          </div>
-        </div>
-
-        <div class="card stack-12">
-          <div class="row-between">
-            <div class="h3-title">Mutasi Terbaru · ${monthShort}</div>
-            <button type="button" class="btn-link" data-action="goto-tab" data-arg="2">Semua →</button>
-          </div>
-          <div class="stack-8">${recentTxsHtml}</div>
         </div>
 
         <div class="card stack-10">
-          <div class="row-between">
+          <div class="card-head">
             <div>
-              <div class="h3-title">Info Pembayaran Iuran</div>
-              <div class="muted-sub">Transfer Bank / E-Wallet / QRIS Blok D1</div>
+              <div class="h3-title">Ringkasan Bulan ${monthFull} ${year}</div>
+              <div class="muted-sub">${(monthDoc.transactions || []).length} transaksi tercatat bulan ini</div>
             </div>
-            <button type="button" class="btn btn-gold btn-sm" data-action="open-qris">Lihat QRIS</button>
           </div>
-          ${
-            paymentInfo.bankName || paymentInfo.accountNumber
-              ? `<div class="muted-sub">${escapeHtml(paymentInfo.bankName)} · <strong>${escapeHtml(paymentInfo.accountNumber)}</strong> ${paymentInfo.accountHolder ? `a.n ${escapeHtml(paymentInfo.accountHolder)}` : ""}</div>`
-              : `<div class="muted-sub">Ketuk Lihat QRIS untuk detail pembayaran atau pengaturan Bendahara.</div>`
-          }
+          <div class="ledger-lines">
+            <div class="ledger-line"><span>Pemasukan (${monthFull})</span><strong class="text-success">${fmt(monthIncome)}</strong></div>
+            <div class="ledger-line"><span>Pengeluaran (${monthFull})</span><strong class="text-danger">${fmt(monthExpense)}</strong></div>
+            <div class="ledger-line"><span>Arus Kas Bersih (${monthFull})</span><strong class="${netCashflow >= 0 ? "text-success" : "text-danger"}">${fmt(netCashflow)}</strong></div>
+            <div class="ledger-line is-total"><span>Kepatuhan Iuran (${monthFull})</span><strong>${paidCount} / 21 Rumah (${Math.round((paidCount / 21) * 100)}%)</strong></div>
+          </div>
         </div>
       </div>
-    `;
-  } else if (state.activeTab === 1) {
-    // TAB 1: IURAN
-    const viewMode = state.duesViewMode || "LIST";
-    const filter = state.duesFilter || "ALL";
-    const q = (state.duesSearch || "").trim().toLowerCase();
-    const residents = BlokD1Directory.orderedResidents(config);
-    const filtered = residents.filter(([id, name]) => {
-      const paid = isHousePaidInYear(summary, id, month);
-      const phone = config.residentPhones?.[id] || "";
-      if (filter === "PAID" && !paid) return false;
-      if (filter === "UNPAID" && paid) return false;
-      if (q && !id.toLowerCase().includes(q) && !name.toLowerCase().includes(q) && !phone.toLowerCase().includes(q)) {
-        return false;
-      }
-      return true;
-    });
 
-    let bodyHtml = "";
-    if (viewMode === "LIST") {
-      bodyHtml = `<div class="stack-8">${filtered
-        .map(([id, name]) => {
-          const paid = isHousePaidInYear(summary, id, month);
-          const dots = BlokD1Directory.monthNamesShort
-            .map((_, idx) => {
-              const p = isHousePaidInYear(summary, id, idx + 1);
-              return `<span class="dot-12 ${p ? "is-paid" : ""} ${idx + 1 === month ? "is-cur" : ""}"></span>`;
-            })
-            .join("");
-          return `
-            <div class="card dues-row" data-action="open-house" data-house="${id}">
-              <div class="house-avatar ${paid ? "is-paid" : ""}">${formatHouseMonogram(id)}</div>
-              <div class="tx-body">
-                <div class="row-gap-6">
-                  <span class="house-pill">${id}</span>
-                  <span class="fw-bold text-truncate">${escapeHtml(name)}</span>
-                </div>
-                <div class="dots-strip">${dots}</div>
-              </div>
-              <div class="row-gap-6">
-                <span class="pill ${paid ? "pill-emerald" : "pill-muted"}">${paid ? "Lunas" : "Belum"}</span>
-                ${
-                  isBendahara
-                    ? `<button type="button" class="btn btn-sm ${paid ? "btn-outline" : "btn-emerald"}" data-action="quick-toggle-dues" data-house="${id}" data-name="${escapeHtml(name)}" data-mark="${paid ? "0" : "1"}">${paid ? "Batal" : "Tandai"}</button>`
-                    : ""
-                }
-              </div>
-            </div>
-          `;
-        })
-        .join("")}</div>`;
-    } else if (viewMode === "GRID") {
-      bodyHtml = `
+      <div class="charts-grid-2">
         <div class="card">
-          <div class="denah-grid">
-            ${residents
-              .map(([id, name]) => {
-                const paid = isHousePaidInYear(summary, id, month);
-                return `
-                  <button type="button" class="denah-tile ${paid ? "is-paid" : ""}" data-action="open-house" data-house="${id}">
-                    <span class="fw-bold">${id}</span>
-                    <span class="muted-sub text-truncate">${escapeHtml(name)}</span>
-                    <span class="denah-status">${paid ? "✓ Lunas" : "Belum"}</span>
-                  </button>
-                `;
-              })
-              .join("")}
-          </div>
+          <div class="card-head"><div class="h3-title">Arus Kas Bulanan (${year})</div></div>
+          ${renderIncomeExpenseBarChartHtml(summary.monthlyIncome, summary.monthlyExpense, month, hidden)}
         </div>
-      `;
-    } else if (viewMode === "MATRIX") {
-      const headerCols = BlokD1Directory.monthNamesShort.map((m) => `<th>${m}</th>`).join("");
-      const rowsHtml = residents
-        .map(([id, name]) => {
-          const cells = BlokD1Directory.monthNamesShort
-            .map((_, idx) => {
-              const m = idx + 1;
-              const paid = isHousePaidInYear(summary, id, m);
-              return `
-                <td>
-                  <button type="button" class="matrix-cell ${paid ? "is-paid" : ""}" ${isBendahara ? `data-action="matrix-toggle" data-house="${id}" data-name="${escapeHtml(name)}" data-month="${m}" data-mark="${paid ? "0" : "1"}"` : `data-action="open-house" data-house="${id}"`}>
-                    ${paid ? "✓" : "·"}
-                  </button>
-                </td>
-              `;
-            })
-            .join("");
-          return `
-            <tr>
-              <td class="matrix-sticky-col" data-action="open-house" data-house="${id}">
-                <div class="fw-bold">${id}</div>
-                <div class="muted-sub text-truncate">${escapeHtml(name)}</div>
-              </td>
-              ${cells}
-            </tr>
-          `;
-        })
-        .join("");
-
-      bodyHtml = `
-        <div class="card matrix-scroll">
-          <table class="matrix-table">
-            <thead><tr><th class="matrix-sticky-col">Rumah</th>${headerCols}</tr></thead>
-            <tbody>${rowsHtml}</tbody>
-          </table>
+        <div class="card">
+          <div class="card-head"><div class="h3-title">Perkembangan Saldo Kas (${year})</div></div>
+          ${renderBalanceTrendAreaChartHtml(summary, month, hidden)}
         </div>
-      `;
-    } else {
-      // ACTIVITY (Splitwise feed)
-      const events = [];
-      for (const tx of txs) {
-        events.push({
-          title: tx.type === "DUES" ? `${tx.houseId} (${tx.residentName}) membayar iuran` : `${tx.category}: ${tx.note || "Mutasi kas"}`,
-          sub: `${tx.dateMillis ? formatShortDate(tx.dateMillis) : monthFull} · ${CurrencyFormat.formatRupiah(tx.amount)}`,
-          isOut: tx.type === "EXPENSE",
-          ts: Number(tx.dateMillis || 0)
-        });
-      }
-      for (const h of state.tenantHistory || []) {
-        events.push({
-          title: `Arsip Penghuni ${h.houseId}: ${h.residentName}`,
-          sub: h.periodLabel || h.note || "Perubahan penghuni",
-          isOut: false,
-          ts: Number(h.movedOutMillis || 0)
-        });
-      }
-      events.sort((a, b) => b.ts - a.ts);
-      bodyHtml = `<div class="card stack-10">${
-        events.length > 0
-          ? events
-              .slice(0, 40)
-              .map(
-                (ev) => `
-              <div class="activity-row">
-                <span class="tx-avatar ${ev.isOut ? "is-coral" : "is-emerald"}">${ev.isOut ? "↑" : "✓"}</span>
-                <div>
-                  <div class="fw-bold">${escapeHtml(ev.title)}</div>
-                  <div class="muted-sub">${escapeHtml(ev.sub)}</div>
-                </div>
-              </div>
-            `
-              )
-              .join("")
-          : `<div class="muted-note">Belum ada aktivitas anggota di periode ini.</div>`
-      }</div>`;
-    }
+      </div>
+    </div>
+  `;
+}
 
-    tabContentHtml = `
-      <div class="tab-stack">
-        <div class="chip-row">
-          <button type="button" class="chip ${viewMode === "LIST" ? "is-active" : ""}" data-action="dues-view" data-mode="LIST">☰ Daftar</button>
-          <button type="button" class="chip ${viewMode === "GRID" ? "is-active" : ""}" data-action="dues-view" data-mode="GRID">⊞ Denah</button>
-          <button type="button" class="chip ${viewMode === "MATRIX" ? "is-active" : ""}" data-action="dues-view" data-mode="MATRIX">📅 Matriks</button>
-          <button type="button" class="chip ${viewMode === "ACTIVITY" ? "is-active" : ""}" data-action="dues-view" data-mode="ACTIVITY">🕒 Aktivitas</button>
-        </div>
+function renderPengaturanPage(state, meta) {
+  const config = state.ledgerConfig || {};
+  const summary = state.yearSummary || {};
+  const themeMode = state.themeMode || "SYSTEM";
+  const monthlyFee = Number(config.monthlyFee || BlokD1Directory.MONTHLY_FEE_IDR);
 
-        <div class="card dues-summary-bar">
+  const adminSection = meta.isBendahara
+    ? `
+      <div class="card stack-12">
+        <div class="row-gap-10">
+          <span class="icon-badge is-navy">${icon("shield", "", 18)}</span>
           <div>
-            <div class="muted-sub">Koleksi Iuran ${monthFull} ${year}</div>
-            <div class="h3-title">${paidCount} / 21 Rumah Lunas</div>
-          </div>
-          <div class="text-right">
-            <div class="fw-bold text-emerald">${CurrencyFormat.formatRupiah(paidCount * monthlyFee)}</div>
-            <div class="muted-sub">dari ${CurrencyFormat.formatRupiah(21 * monthlyFee)}</div>
+            <div class="h3-title">Administrasi Sistem & Bendahara</div>
+            <div class="muted-sub">Khusus ${meta.isAdmin ? "Admin Utama" : "Bendahara"} terverifikasi PIN</div>
           </div>
         </div>
-
-        ${
-          viewMode === "LIST"
-            ? `
-          <div class="row-between-wrap">
-            <input type="search" id="duesSearchInput" class="input flex-1" placeholder="Cari rumah, nama, no HP..." value="${escapeHtml(state.duesSearch || "")}" />
-            <div class="chip-row">
-              <button type="button" class="chip ${filter === "ALL" ? "is-active" : ""}" data-action="dues-filter" data-filter="ALL">Semua</button>
-              <button type="button" class="chip ${filter === "PAID" ? "is-active" : ""}" data-action="dues-filter" data-filter="PAID">Lunas</button>
-              <button type="button" class="chip ${filter === "UNPAID" ? "is-active" : ""}" data-action="dues-filter" data-filter="UNPAID">Belum</button>
-            </div>
+        <div class="settings-list">
+          <button type="button" class="settings-row" data-action="open-approvals">
+            <div><div class="fw-semibold">Persetujuan Akses Warga Baru</div><div class="muted-xs">${state.pendingAccessRequests.length} permintaan menunggu tinjauan</div></div>
+            ${icon("chevron-right", "", 16)}
+          </button>
+          <button type="button" class="settings-row" data-action="open-edit-payment">
+            <div><div class="fw-semibold">Rekening Bank & Foto QRIS</div><div class="muted-xs">Atur tujuan transfer iuran warga</div></div>
+            ${icon("chevron-right", "", 16)}
+          </button>
+          <button type="button" class="settings-row" data-action="new-ann">
+            <div><div class="fw-semibold">Buat Pengumuman Baru</div><div class="muted-xs">Terbitkan info untuk seluruh warga Blok D1</div></div>
+            ${icon("chevron-right", "", 16)}
+          </button>
+          <button type="button" class="settings-row" data-action="open-simple-modal" data-modal="opening-balance">
+            <div><div class="fw-semibold">Saldo Awal Tahun ${state.selectedYear}</div><div class="muted-xs">Saat ini: ${CurrencyFormat.formatRupiah(summary.openingBalance || 0)}</div></div>
+            ${icon("chevron-right", "", 16)}
+          </button>
+          <button type="button" class="settings-row" data-action="open-simple-modal" data-modal="monthly-fee">
+            <div><div class="fw-semibold">Tarif Iuran Bulanan</div><div class="muted-xs">Saat ini: ${CurrencyFormat.formatRupiah(monthlyFee)} / rumah</div></div>
+            ${icon("chevron-right", "", 16)}
+          </button>
+          <button type="button" class="settings-row" data-action="open-simple-modal" data-modal="treasurer-mgmt">
+            <div><div class="fw-semibold">Manajemen Bendahara & Cadangan</div><div class="muted-xs">Penanda tangan: ${escapeHtml(config.treasurerName || "Bendahara")}</div></div>
+            ${icon("chevron-right", "", 16)}
+          </button>
+          <button type="button" class="settings-row" data-action="open-simple-modal" data-modal="change-pin">
+            <div><div class="fw-semibold">Ubah PIN Bendahara (6 Angka)</div><div class="muted-xs">Sinkron dengan PIN aplikasi Android</div></div>
+            ${icon("chevron-right", "", 16)}
+          </button>
+          <button type="button" class="settings-row" data-action="open-simple-modal" data-modal="app-update">
+            <div><div class="fw-semibold">Pengaturan Link APK & Rilis</div><div class="muted-xs">Konfigurasi tautan unduhan APK Android</div></div>
+            ${icon("chevron-right", "", 16)}
+          </button>
+        </div>
+      </div>
+    `
+    : `
+      <div class="card stack-10">
+        <div class="row-gap-10">
+          <span class="icon-badge is-navy">${icon("lock", "", 18)}</span>
+          <div>
+            <div class="h3-title">Hak Akses Akun Warga</div>
+            <div class="muted-sub">Anda masuk sebagai <strong>${escapeHtml(meta.roleName)}</strong>. Pengelolaan kas dan data warga dikelola khusus oleh Bendahara/Admin.</div>
           </div>
-        `
-            : ""
-        }
-
-        ${bodyHtml}
+        </div>
       </div>
     `;
-  } else if (state.activeTab === 2) {
-    // TAB 2: MUTASI
-    const fType = state.txFilterType || "ALL";
-    const q = (state.txSearch || "").trim().toLowerCase();
-    const filteredTxs = txs.filter((tx) => {
-      if (fType !== "ALL" && tx.type !== fType) return false;
-      if (q) {
-        const hay = `${tx.category} ${tx.note} ${tx.houseId} ${tx.residentName}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-    const fInc = filteredTxs.filter((t) => t.type !== "EXPENSE").reduce((a, t) => a + Number(t.amount || 0), 0);
-    const fExp = filteredTxs.filter((t) => t.type === "EXPENSE").reduce((a, t) => a + Number(t.amount || 0), 0);
-    const fNet = fInc - fExp;
 
-    const groups = new Map();
-    for (const tx of filteredTxs) {
-      const lbl = formatDayGroupLabel(tx.dateMillis);
-      if (!groups.has(lbl)) groups.set(lbl, []);
-      groups.get(lbl).push(tx);
-    }
-
-    const groupedHtml =
-      filteredTxs.length > 0
-        ? Array.from(groups.entries())
-            .map(
-              ([dayLabel, items]) => `
-            <div class="stack-8">
-              <div class="day-group-label">${escapeHtml(dayLabel)}</div>
-              <div class="card stack-10">
-                ${items.map((tx) => renderTransactionRowHtml(tx, isBendahara)).join("")}
-              </div>
-            </div>
-          `
-            )
-            .join("")
-        : `<div class="card muted-note">Belum ada transaksi yang sesuai filter untuk ${monthFull} ${year}.</div>`;
-
-    tabContentHtml = `
-      <div class="tab-stack">
-        <div class="card row-between-wrap">
-          <div>
-            <div class="muted-sub">Ringkasan Mutasi Terfilter (${filteredTxs.length})</div>
-            <div class="fw-bold">
-              <span class="text-emerald">+${CurrencyFormat.formatRupiah(fInc)}</span> ·
-              <span class="text-coral">-${CurrencyFormat.formatRupiah(fExp)}</span>
-            </div>
-          </div>
-          <div class="pill ${fNet >= 0 ? "pill-emerald" : "pill-coral"}">
-            Selisih ${fNet >= 0 ? "+" : ""}${CurrencyFormat.formatRupiah(fNet)}
-          </div>
+  return `
+    <div class="page-stack">
+      <div class="page-head-row">
+        <div>
+          <h2 class="page-title">Pengaturan Aplikasi & Akun</h2>
+          <p class="page-sub">Preferensi tema tampilan, instalasi aplikasi, keamanan akun, dan konfigurasi sistem</p>
         </div>
-
-        <input type="search" id="txSearchInput" class="input" placeholder="Cari kategori, catatan, atau nomor rumah..." value="${escapeHtml(state.txSearch || "")}" />
-
-        <div class="chip-row">
-          <button type="button" class="chip ${fType === "ALL" ? "is-active" : ""}" data-action="tx-filter" data-type="ALL">Semua</button>
-          <button type="button" class="chip ${fType === "DUES" ? "is-active" : ""}" data-action="tx-filter" data-type="DUES">Iuran</button>
-          <button type="button" class="chip ${fType === "OTHER_INCOME" ? "is-active" : ""}" data-action="tx-filter" data-type="OTHER_INCOME">Pemasukan</button>
-          <button type="button" class="chip ${fType === "EXPENSE" ? "is-active" : ""}" data-action="tx-filter" data-type="EXPENSE">Pengeluaran</button>
-        </div>
-
-        ${groupedHtml}
       </div>
-    `;
-  } else {
-    // TAB 3: LAPORAN & AKUN
-    const subTab = state.reportsSubTab || 0;
-    const unpaidCount = 21 - paidCount;
 
-    if (subTab === 0) {
-      tabContentHtml = `
-        <div class="tab-stack">
-          <div class="segmented-2">
-            <button type="button" class="seg-btn is-active" data-action="reports-subtab" data-sub="0">Laporan Kas</button>
-            <button type="button" class="seg-btn" data-action="reports-subtab" data-sub="1">${isBendahara ? "Panel & Pengaturan" : "Akun & Pengaturan"}</button>
+      <div class="charts-grid-2">
+        <div class="card stack-12">
+          <div class="h3-title">Tampilan & Tema Dashboard</div>
+          <div class="muted-sub">Pilih tema antarmuka yang paling nyaman di perangkat Anda.</div>
+          <div class="chip-row">
+            <button type="button" class="chip ${themeMode === "SYSTEM" ? "is-active" : ""}" data-action="set-theme" data-theme="SYSTEM">${icon("monitor", "", 14)} Sistem</button>
+            <button type="button" class="chip ${themeMode === "LIGHT" ? "is-active" : ""}" data-action="set-theme" data-theme="LIGHT">${icon("sun", "", 14)} Terang</button>
+            <button type="button" class="chip ${themeMode === "DARK" ? "is-active" : ""}" data-action="set-theme" data-theme="DARK">${icon("moon", "", 14)} Gelap</button>
           </div>
 
-          <div class="card stack-10">
-            <div class="row-between">
-              <div>
-                <div class="h3-title">Laporan Posisi Kas</div>
-                <div class="muted-sub">Periode ${monthFull} ${year} · ${txs.length} mutasi</div>
-              </div>
-              <span class="pill pill-emerald">Tersinkron</span>
-            </div>
-            <div class="divider"></div>
-            <div class="section-cap">REKONSILIASI TAHUNAN (${year})</div>
-            <div class="report-line"><span>Saldo Awal Tahun (${year})</span><strong>${CurrencyFormat.formatRupiah(summary.openingBalance || 0)}</strong></div>
-            <div class="report-line"><span>(+) Total Iuran Wajib</span><strong class="text-emerald">${CurrencyFormat.formatRupiah(summary.totalDuesIncome || 0)}</strong></div>
-            <div class="report-line"><span>(+) Total Pemasukan Lain</span><strong class="text-emerald">${CurrencyFormat.formatRupiah(summary.totalOtherIncome || 0)}</strong></div>
-            <div class="report-line"><span>(-) Total Pengeluaran</span><strong class="text-coral">${CurrencyFormat.formatRupiah(summary.totalExpense || 0)}</strong></div>
-            <div class="divider"></div>
-            <div class="report-line"><span>Saldo Kas Terkini</span><strong class="text-gold-dark">${CurrencyFormat.formatRupiah(balance)}</strong></div>
-
-            <div class="section-cap" style="margin-top:6px">RINGKASAN BULAN ${monthFull.toUpperCase()}</div>
-            <div class="report-line"><span>Pemasukan (${monthFull})</span><strong class="text-emerald">${CurrencyFormat.formatRupiah(monthIncome)}</strong></div>
-            <div class="report-line"><span>Pengeluaran (${monthFull})</span><strong class="text-coral">${CurrencyFormat.formatRupiah(monthExpense)}</strong></div>
-            <div class="report-line"><span>Arus Kas Bersih (${monthFull})</span><strong class="${netCashflow >= 0 ? "text-emerald" : "text-coral"}">${CurrencyFormat.formatRupiah(netCashflow)}</strong></div>
-            <div class="report-line"><span>Kepatuhan Iuran (${monthFull})</span><strong>${paidCount} / 21 Rumah</strong></div>
-          </div>
-
-          <div class="card stack-10">
-            <div class="h3-title">Distribusi & Ekspor Laporan</div>
-            <div class="muted-sub">Bagikan rekap teks ke WhatsApp warga atau cetak / simpan sebagai dokumen PDF resmi.</div>
-            <div class="row-gap-10">
-              <button type="button" class="btn btn-primary flex-1" data-action="share-text-report">↗ Bagikan Teks</button>
-              <button type="button" class="btn btn-outline flex-1" data-action="print-pdf-report">📄 Cetak / PDF</button>
-            </div>
-          </div>
-
-          <div class="card">
-            ${renderMonthlyBarChartHtml(summary.monthlyIncome, summary.monthlyExpense, month, state.balanceHidden)}
-          </div>
-          <div class="card">
-            ${renderDonutChartHtml(summary, state.donutMode, state.balanceHidden)}
+          <div class="divider"></div>
+          <div class="h3-title">Instal Aplikasi (PWA & Android APK)</div>
+          <div class="muted-sub">Pasang ke layar utama HP/laptop atau unduh file APK Android versi terbaru.</div>
+          <div>
+            <button type="button" class="btn btn-primary btn-sm" data-action="open-install-modal">${icon("download", "", 15)} Instal Aplikasi</button>
           </div>
         </div>
-      `;
-    } else {
-      const themeMode = state.themeMode || "SYSTEM";
-      tabContentHtml = `
-        <div class="tab-stack">
-          <div class="segmented-2">
-            <button type="button" class="seg-btn" data-action="reports-subtab" data-sub="0">Laporan Kas</button>
-            <button type="button" class="seg-btn is-active" data-action="reports-subtab" data-sub="1">${isBendahara ? "Panel & Pengaturan" : "Akun & Pengaturan"}</button>
+
+        <div class="card stack-12">
+          <div class="h3-title">Akun Google & Sesi Aktif</div>
+          <div class="kv-box">
+            <div><span>Email Terverifikasi</span><strong>${escapeHtml(state.user?.email || "-")}</strong></div>
+            <div><span>Peran Aktif</span><strong>${escapeHtml(meta.roleName)}</strong></div>
+            <div><span>Nama Ledger</span><strong>${escapeHtml(config.title || "Kas Warga Blok D1")}</strong></div>
+          </div>
+          <div class="row-gap-8 flex-wrap">
+            ${
+              meta.isTreasurer
+                ? `<button type="button" class="btn btn-outline btn-sm" data-action="switch-role">${icon("arrow-left-right", "", 14)} Ganti Mode</button>`
+                : ""
+            }
+            <button type="button" class="btn btn-outline btn-sm" data-action="open-privacy">${icon("shield", "", 14)} Kebijakan Privasi</button>
+            <button type="button" class="btn btn-danger-outline btn-sm" data-action="signout">${icon("log-out", "", 14)} Keluar Akun</button>
+          </div>
+        </div>
+      </div>
+
+      ${adminSection}
+    </div>
+  `;
+}
+
+export function renderMainShellView(state) {
+  const meta = getRoleMeta(state);
+  const activePage = state.activePage || "dashboard";
+  const activeItem = NAV_ITEMS.find((n) => n.id === activePage) || NAV_ITEMS[0];
+  const monthShort = BlokD1Directory.monthNamesShort[state.selectedMonth - 1];
+  const year = state.selectedYear;
+  const collapsed = Boolean(state.sidebarCollapsed);
+  const mobileOpen = Boolean(state.mobileDrawerOpen);
+  const notifCount = (meta.isBendahara ? state.pendingAccessRequests.length : 0) + (state.announcements?.length > 0 ? 1 : 0);
+
+  let pageHtml = "";
+  if (activePage === "keuangan") pageHtml = renderKeuanganPage(state, meta);
+  else if (activePage === "transaksi") pageHtml = renderTransaksiPage(state, meta);
+  else if (activePage === "warga") pageHtml = renderWargaPage(state, meta);
+  else if (activePage === "iuran") pageHtml = renderIuranPage(state, meta);
+  else if (activePage === "laporan") pageHtml = renderLaporanPage(state, meta);
+  else if (activePage === "pengaturan") pageHtml = renderPengaturanPage(state, meta);
+  else pageHtml = renderDashboardPage(state, meta);
+
+  const navLinksHtml = NAV_ITEMS.map((item) => {
+    const isActive = item.id === activePage;
+    const badgeHtml =
+      item.id === "warga" && meta.isBendahara && state.pendingAccessRequests.length > 0
+        ? `<span class="nav-count-badge">${state.pendingAccessRequests.length}</span>`
+        : "";
+    return `
+      <button
+        type="button"
+        class="sidebar-link ${isActive ? "is-active" : ""}"
+        data-action="goto-page"
+        data-page="${item.id}"
+        title="${escapeHtml(item.label)}"
+      >
+        <span class="sidebar-icon">${icon(item.icon, "", 18)}</span>
+        <span class="sidebar-label">${escapeHtml(item.label)}</span>
+        ${badgeHtml}
+      </button>
+    `;
+  }).join("");
+
+  const userInitial = String(state.user?.displayName || state.user?.email || "W").trim().charAt(0).toUpperCase();
+
+  return `
+    <div class="saas-shell ${collapsed ? "is-collapsed" : ""}">
+      ${mobileOpen ? `<div class="drawer-backdrop" data-action="close-mobile-drawer"></div>` : ""}
+
+      <aside class="saas-sidebar ${mobileOpen ? "is-mobile-open" : ""}" aria-label="Menu navigasi utama">
+        <div class="sidebar-brand">
+          <div class="sidebar-brand-left">
+            <img src="./assets/logo_blok_d1.png" alt="Logo Blok D1" class="sidebar-logo" />
+            <div class="sidebar-brand-text">
+              <div class="sidebar-title">BLOK D1</div>
+              <div class="sidebar-sub">Kas Warga 1–21</div>
+            </div>
+          </div>
+          <button type="button" class="sidebar-collapse-btn desktop-only" data-action="toggle-sidebar" title="${collapsed ? "Perluas sidebar" : "Kecilkan sidebar"}" aria-label="Toggle sidebar">
+            ${icon(collapsed ? "panel-left-open" : "panel-left-close", "", 17)}
+          </button>
+          <button type="button" class="sidebar-collapse-btn mobile-only" data-action="close-mobile-drawer" aria-label="Tutup menu">
+            ${icon("x", "", 18)}
+          </button>
+        </div>
+
+        <div class="sidebar-nav-section">
+          <div class="sidebar-group-cap">MENU UTAMA</div>
+          <nav class="sidebar-nav">${navLinksHtml}</nav>
+        </div>
+
+        <div class="sidebar-footer">
+          <button type="button" class="sidebar-link" data-action="open-install-modal" title="Instal Aplikasi">
+            <span class="sidebar-icon">${icon("download", "", 18)}</span>
+            <span class="sidebar-label">Instal Aplikasi</span>
+          </button>
+          <div class="sidebar-role-chip">
+            <span class="badge ${meta.isBendahara ? "badge-navy" : "badge-success"}">${escapeHtml(meta.roleName)}</span>
+          </div>
+        </div>
+      </aside>
+
+      <div class="saas-workspace">
+        <header class="saas-topbar">
+          <div class="topbar-left">
+            <button type="button" class="icon-btn-sm mobile-only" data-action="open-mobile-drawer" aria-label="Buka menu navigasi">
+              ${icon("menu", "", 19)}
+            </button>
+            <div class="topbar-breadcrumb-wrap">
+              <div class="breadcrumb">
+                <span>Blok D1</span>
+                <span>/</span>
+                <span class="breadcrumb-cur">${escapeHtml(activeItem.label)}</span>
+              </div>
+              <h1 class="topbar-page-title">${escapeHtml(activeItem.label)}</h1>
+            </div>
           </div>
 
-          ${
-            isBendahara
-              ? `
-            <div class="card stack-12">
-              <div class="row-gap-10">
-                <span class="badge-circle bg-sky-soft">🛡</span>
-                <div>
-                  <div class="h3-title">Panel Administrasi Bendahara</div>
-                  <div class="muted-sub">Kontrol buku kas, akses warga & rekening</div>
-                </div>
-              </div>
-
-              <div class="xero-queue-grid">
-                <button type="button" class="xero-tile ${state.pendingAccessRequests.length > 0 ? "is-gold" : ""}" data-action="open-approvals">
-                  <span class="muted-sub">Persetujuan</span>
-                  <strong>${state.pendingAccessRequests.length} Antri</strong>
-                </button>
-                <button type="button" class="xero-tile ${unpaidCount > 0 ? "is-coral" : "is-emerald"}" data-action="share-unpaid-wa">
-                  <span class="muted-sub">Tagihan ${monthFull}</span>
-                  <strong>${unpaidCount} Belum</strong>
-                </button>
-                <button type="button" class="xero-tile ${paymentInfo.bankName || paymentInfo.hasQris ? "is-emerald" : "is-gold"}" data-action="open-edit-payment">
-                  <span class="muted-sub">QRIS & Bank</span>
-                  <strong>${paymentInfo.bankName || paymentInfo.hasQris ? "Aktif" : "Atur"}</strong>
-                </button>
-              </div>
-
-              <div class="divider"></div>
-              <div class="section-cap">OPERASIONAL & WARGA</div>
-              <button type="button" class="console-row" data-action="open-approvals"><span>Persetujuan Akses Warga (${state.pendingAccessRequests.length})</span><span>›</span></button>
-              <button type="button" class="console-row" data-action="open-edit-payment"><span>Atur Rekening Bank & Foto QRIS</span><span>›</span></button>
-              <button type="button" class="console-row" data-action="sync-directory"><span>Sinkron Daftar 21 Kontak Default</span><span>›</span></button>
-
-              <div class="section-cap">BUKU BESAR & TARIF</div>
-              <button type="button" class="console-row" data-action="open-simple-modal" data-modal="opening-balance"><span>Saldo Awal Tahun ${year} (${CurrencyFormat.formatRupiah(summary.openingBalance || 0)})</span><span>›</span></button>
-              <button type="button" class="console-row" data-action="open-simple-modal" data-modal="monthly-fee"><span>Nominal Iuran Bulanan (${CurrencyFormat.formatRupiah(monthlyFee)})</span><span>›</span></button>
-
-              <div class="section-cap">TATA KELOLA & KEAMANAN</div>
-              <button type="button" class="console-row" data-action="open-simple-modal" data-modal="treasurer-mgmt"><span>Bendahara & Cadangan (${escapeHtml(config.treasurerName || "Bendahara")})</span><span>›</span></button>
-              <button type="button" class="console-row" data-action="open-simple-modal" data-modal="change-pin"><span>Ubah PIN Bendahara (6 Angka)</span><span>›</span></button>
+          <div class="topbar-right">
+            <div class="period-pill" title="Pilih periode bulan & tahun">
+              <button type="button" class="period-step" data-action="step-month" data-delta="-1" aria-label="Bulan sebelumnya">${icon("chevron-left", "", 15)}</button>
+              <button type="button" class="period-center" data-action="open-period-picker">${icon("calendar", "", 14)} <span>${monthShort} ${year}</span></button>
+              <button type="button" class="period-step" data-action="step-month" data-delta="1" aria-label="Bulan berikutnya">${icon("chevron-right", "", 15)}</button>
             </div>
-          `
-              : ""
-          }
 
-          <div class="card stack-12">
-            <div class="h3-title">Instal Aplikasi & Pembaruan</div>
-            <div class="muted-sub">Pasang Kas Blok D1 ke layar utama HP/laptop atau unduh aplikasi Android APK.</div>
-            <div class="row-gap-8">
-              <button type="button" class="btn btn-gold flex-1" data-action="open-install-modal">📲 Instal Aplikasi</button>
+            <button type="button" class="topbar-icon-btn" data-action="open-notifications" aria-label="Notifikasi" title="Notifikasi">
+              ${icon("bell", "", 18)}
+              ${notifCount > 0 ? `<span class="notif-dot"></span>` : ""}
+            </button>
+
+            <div class="profile-menu-wrap">
+              <button type="button" class="profile-trigger" data-action="toggle-profile-menu" aria-expanded="${Boolean(state.profileMenuOpen)}">
+                <span class="profile-avatar">${escapeHtml(userInitial)}</span>
+                <span class="profile-text">
+                  <span class="profile-name text-truncate">${escapeHtml(state.user?.displayName || meta.roleName)}</span>
+                  <span class="profile-role">${escapeHtml(meta.roleName)}</span>
+                </span>
+                ${icon("chevron-down", "", 14)}
+              </button>
+
               ${
-                isBendahara
-                  ? `<button type="button" class="btn btn-outline" data-action="open-simple-modal" data-modal="app-update">Atur Link APK</button>`
+                state.profileMenuOpen
+                  ? `
+                <div class="profile-dropdown">
+                  <div class="profile-dropdown-head">
+                    <div class="fw-semibold text-truncate">${escapeHtml(state.user?.displayName || "Pengguna")}</div>
+                    <div class="muted-xs text-truncate">${escapeHtml(state.user?.email || "")}</div>
+                  </div>
+                  <div class="divider"></div>
+                  ${
+                    meta.isTreasurer
+                      ? `<button type="button" class="dropdown-item" data-action="switch-role">${icon("arrow-left-right", "", 15)} Ganti Mode Akses</button>`
+                      : ""
+                  }
+                  <button type="button" class="dropdown-item" data-action="goto-page" data-page="pengaturan">${icon("settings", "", 15)} Pengaturan Akun</button>
+                  <button type="button" class="dropdown-item" data-action="open-install-modal">${icon("download", "", 15)} Instal Aplikasi</button>
+                  <div class="divider"></div>
+                  <button type="button" class="dropdown-item text-danger" data-action="signout">${icon("log-out", "", 15)} Keluar Akun</button>
+                </div>
+              `
                   : ""
               }
             </div>
           </div>
+        </header>
 
-          <div class="card stack-10">
-            <div class="h3-title">Tampilan Aplikasi</div>
-            <div class="chip-row">
-              <button type="button" class="chip ${themeMode === "SYSTEM" ? "is-active" : ""}" data-action="set-theme" data-theme="SYSTEM">🌓 Sistem</button>
-              <button type="button" class="chip ${themeMode === "LIGHT" ? "is-active" : ""}" data-action="set-theme" data-theme="LIGHT">☀ Terang</button>
-              <button type="button" class="chip ${themeMode === "DARK" ? "is-active" : ""}" data-action="set-theme" data-theme="DARK">🌙 Gelap</button>
-            </div>
-          </div>
-
-          <div class="card stack-10">
-            <div class="h3-title">Akun Google & Keamanan</div>
-            <div class="muted-sub">Masuk sebagai: <strong>${escapeHtml(state.user?.email || "")}</strong> · Mode: <strong>${escapeHtml(roleLabel)}</strong></div>
-            <div class="row-gap-8">
-              <button type="button" class="btn btn-outline flex-1" data-action="open-privacy">Kebijakan Privasi</button>
-              <button type="button" class="btn btn-danger-outline flex-1" data-action="signout">Keluar Akun</button>
-            </div>
-          </div>
-        </div>
-      `;
-    }
-  }
-
-  return `
-    <div class="app-shell">
-      <header class="compact-header">
-        <div class="compact-header-inner">
-          <div class="header-brand">
-            <img src="./assets/logo_blok_d1.png" alt="Logo Kas Blok D1" class="avatar-38" />
-            <div class="min-w-0">
-              <div class="brand-title">Kas Blok D1</div>
-              <button type="button" class="role-badge ${isBendahara ? "is-gold" : ""}" ${canSwitchRole ? `data-action="switch-role"` : ""}>
-                🔒 ${escapeHtml(roleLabel)}
-              </button>
-            </div>
-          </div>
-
-          <div class="header-controls">
-            <button type="button" class="btn btn-gold btn-xs hide-xs" data-action="open-install-modal" title="Instal Aplikasi">📲 Instal</button>
-            <div class="period-pill">
-              <button type="button" class="period-step" data-action="step-month" data-delta="-1" aria-label="Bulan sebelumnya">‹</button>
-              <button type="button" class="period-center" data-action="open-period-picker">📅 ${monthShort} ${year}</button>
-              <button type="button" class="period-step" data-action="step-month" data-delta="1" aria-label="Bulan berikutnya">›</button>
-            </div>
-            <button type="button" class="icon-btn" data-action="open-admin" aria-label="Pengaturan & Akun">⚙</button>
-          </div>
-        </div>
-      </header>
-
-      <div class="shell-body">
-        <aside class="nav-rail" aria-label="Navigasi utama">
-          <button type="button" class="rail-item ${state.activeTab === 0 ? "is-active" : ""}" data-action="goto-tab" data-arg="0"><span>🏠</span><span>Ringkasan</span></button>
-          <button type="button" class="rail-item ${state.activeTab === 1 ? "is-active" : ""}" data-action="goto-tab" data-arg="1"><span>✓</span><span>Iuran</span></button>
-          <button type="button" class="rail-item ${state.activeTab === 2 ? "is-active" : ""}" data-action="goto-tab" data-arg="2"><span>💳</span><span>Mutasi</span></button>
-          <button type="button" class="rail-item ${state.activeTab === 3 ? "is-active" : ""}" data-action="goto-tab" data-arg="3"><span>📄</span><span>Laporan</span></button>
-        </aside>
-
-        <main class="shell-main">${tabContentHtml}</main>
+        <main class="saas-main">${pageHtml}</main>
       </div>
-
-      ${
-        isBendahara && state.activeTab === 2
-          ? `<button type="button" class="fab-add" data-action="open-add-tx">+ Catat Kas</button>`
-          : ""
-      }
-
-      <nav class="bottom-nav" aria-label="Navigasi bawah">
-        <button type="button" class="bnav-item ${state.activeTab === 0 ? "is-active" : ""}" data-action="goto-tab" data-arg="0">
-          <span class="bnav-pill">🏠</span><span class="bnav-lbl">Ringkasan</span>
-        </button>
-        <button type="button" class="bnav-item ${state.activeTab === 1 ? "is-active" : ""}" data-action="goto-tab" data-arg="1">
-          <span class="bnav-pill">✓</span><span class="bnav-lbl">Iuran</span>
-        </button>
-        <button type="button" class="bnav-item ${state.activeTab === 2 ? "is-active" : ""}" data-action="goto-tab" data-arg="2">
-          <span class="bnav-pill">💳</span><span class="bnav-lbl">Mutasi</span>
-        </button>
-        <button type="button" class="bnav-item ${state.activeTab === 3 ? "is-active" : ""}" data-action="goto-tab" data-arg="3">
-          <span class="bnav-pill">📄</span><span class="bnav-lbl">Laporan</span>
-        </button>
-      </nav>
     </div>
   `;
 }
