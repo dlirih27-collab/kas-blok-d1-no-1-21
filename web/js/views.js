@@ -86,15 +86,30 @@ export function renderAuthScreenView(state) {
           ${icon("lock", "", 17)} ${busy ? "Memproses Masuk Google..." : "Masuk dengan Akun Google"}
         </button>
 
-        <div class="auth-install-box">
-          <div>
-            <div class="fw-semibold">Instal di HP atau Laptop</div>
-            <div class="muted-xs">Pasang sebagai aplikasi Web (PWA) atau unduh APK Android.</div>
-          </div>
-          <button type="button" class="btn btn-outline btn-sm" data-action="open-install-modal">
-            ${icon("download", "", 14)} Instal
-          </button>
-        </div>
+        ${(() => {
+          const apk = state.resolvedApkInfo || {};
+          const dlAttrs = apk.isDirectFile
+            ? `download="Kas-Blok-D1-${escapeHtml(apk.apkVersionLabel || "latest")}.apk" rel="noopener"`
+            : `target="_blank" rel="noopener"`;
+          return `
+            <div class="auth-install-box">
+              <div>
+                <div class="fw-semibold">Instal di HP atau Laptop</div>
+                <div class="muted-xs">Unduh langsung APK Android atau pasang sebagai Web App.</div>
+              </div>
+              <div class="row-gap-6">
+                ${
+                  apk.apkUrl
+                    ? `<a href="${escapeHtml(apk.apkUrl)}" ${dlAttrs} class="btn btn-success btn-sm">${icon("download", "", 14)} Unduh APK</a>`
+                    : ""
+                }
+                <button type="button" class="btn btn-outline btn-sm" data-action="open-install-modal">
+                  ${icon("smartphone", "", 14)} ${apk.apkUrl ? "Web" : "Instal"}
+                </button>
+              </div>
+            </div>
+          `;
+        })()}
 
         <button type="button" class="btn-link" data-action="open-privacy">Kebijakan Privasi Aplikasi</button>
       </div>
@@ -1215,6 +1230,10 @@ function renderPengaturanPage(state, meta) {
             <div><div class="fw-semibold">Persetujuan Akses Warga Baru</div><div class="muted-xs">${state.pendingAccessRequests.length} permintaan menunggu tinjauan</div></div>
             ${icon("chevron-right", "", 16)}
           </button>
+          <button type="button" class="settings-row" data-action="open-simple-modal" data-modal="ntfy-settings">
+            <div><div class="fw-semibold">Notifikasi Persetujuan Warga (ntfy & Browser)</div><div class="muted-xs">${state.notificationSettings?.ntfyEnabled && state.notificationSettings?.ntfyTopic ? "ntfy instan aktif" : "ntfy belum aktif"} · ${typeof Notification !== "undefined" && Notification.permission === "granted" ? "Browser aktif" : "Browser belum aktif"}</div></div>
+            ${icon("chevron-right", "", 16)}
+          </button>
           <button type="button" class="settings-row" data-action="open-edit-payment">
             <div><div class="fw-semibold">Rekening Bank & Foto QRIS</div><div class="muted-xs">Atur tujuan transfer iuran warga</div></div>
             ${icon("chevron-right", "", 16)}
@@ -1278,10 +1297,19 @@ function renderPengaturanPage(state, meta) {
           </div>
 
           <div class="divider"></div>
-          <div class="h3-title">Instal Aplikasi (PWA & Android APK)</div>
-          <div class="muted-sub">Pasang ke layar utama HP/laptop atau unduh file APK Android versi terbaru.</div>
-          <div>
-            <button type="button" class="btn btn-primary btn-sm" data-action="open-install-modal">${icon("download", "", 15)} Instal Aplikasi</button>
+          <div class="h3-title">Instal Aplikasi (Android APK & PWA)</div>
+          <div class="muted-sub">Unduh langsung file APK Android versi terbaru dalam 1 klik atau pasang ke layar utama.</div>
+          <div class="row-gap-8 flex-wrap">
+            ${(() => {
+              const apk = state.resolvedApkInfo || {};
+              const dlAttrs = apk.isDirectFile
+                ? `download="Kas-Blok-D1-${escapeHtml(apk.apkVersionLabel || "latest")}.apk" rel="noopener"`
+                : `target="_blank" rel="noopener"`;
+              return apk.apkUrl
+                ? `<a href="${escapeHtml(apk.apkUrl)}" ${dlAttrs} class="btn btn-success btn-sm">${icon("download", "", 15)} Unduh APK (${escapeHtml(apk.apkVersionLabel || "")})</a>`
+                : "";
+            })()}
+            <button type="button" class="btn ${state.resolvedApkInfo?.apkUrl ? "btn-outline" : "btn-primary"} btn-sm" data-action="open-install-modal">${icon("smartphone", "", 15)} ${state.resolvedApkInfo?.apkUrl ? "Pasang Web (PWA)" : "Instal Aplikasi"}</button>
           </div>
         </div>
 
@@ -1378,10 +1406,29 @@ export function renderMainShellView(state) {
         </div>
 
         <div class="sidebar-footer">
-          <button type="button" class="sidebar-link" data-action="open-install-modal" title="Instal Aplikasi">
-            <span class="sidebar-icon">${icon("download", "", 18)}</span>
-            <span class="sidebar-label">Instal Aplikasi</span>
-          </button>
+          ${(() => {
+            const apk = state.resolvedApkInfo || {};
+            const dlAttrs = apk.isDirectFile
+              ? `download="Kas-Blok-D1-${escapeHtml(apk.apkVersionLabel || "latest")}.apk" rel="noopener"`
+              : `target="_blank" rel="noopener"`;
+            return apk.apkUrl
+              ? `
+                <a href="${escapeHtml(apk.apkUrl)}" ${dlAttrs} class="sidebar-link" title="Unduh Langsung APK (${escapeHtml(apk.apkVersionLabel || "")})">
+                  <span class="sidebar-icon">${icon("download", "", 18)}</span>
+                  <span class="sidebar-label">Unduh APK</span>
+                </a>
+                <button type="button" class="sidebar-link" data-action="open-install-modal" title="Pasang Aplikasi Web (PWA)">
+                  <span class="sidebar-icon">${icon("smartphone", "", 18)}</span>
+                  <span class="sidebar-label">Instal Web</span>
+                </button>
+              `
+              : `
+                <button type="button" class="sidebar-link" data-action="open-install-modal" title="Instal Aplikasi">
+                  <span class="sidebar-icon">${icon("download", "", 18)}</span>
+                  <span class="sidebar-label">Instal Aplikasi</span>
+                </button>
+              `;
+          })()}
           <div class="sidebar-role-chip">
             <span class="badge ${meta.isBendahara ? "badge-navy" : "badge-success"}">${escapeHtml(meta.roleName)}</span>
           </div>
@@ -1441,7 +1488,16 @@ export function renderMainShellView(state) {
                       : ""
                   }
                   <button type="button" class="dropdown-item" data-action="goto-page" data-page="pengaturan">${icon("settings", "", 15)} Pengaturan Akun</button>
-                  <button type="button" class="dropdown-item" data-action="open-install-modal">${icon("download", "", 15)} Instal Aplikasi</button>
+                  ${(() => {
+                    const apk = state.resolvedApkInfo || {};
+                    const dlAttrs = apk.isDirectFile
+                      ? `download="Kas-Blok-D1-${escapeHtml(apk.apkVersionLabel || "latest")}.apk" rel="noopener"`
+                      : `target="_blank" rel="noopener"`;
+                    return apk.apkUrl
+                      ? `<a href="${escapeHtml(apk.apkUrl)}" ${dlAttrs} class="dropdown-item">${icon("download", "", 15)} Unduh APK (${escapeHtml(apk.apkVersionLabel || "")})</a>`
+                      : "";
+                  })()}
+                  <button type="button" class="dropdown-item" data-action="open-install-modal">${icon("smartphone", "", 15)} Instal Aplikasi Web</button>
                   <div class="divider"></div>
                   <button type="button" class="dropdown-item text-danger" data-action="signout">${icon("log-out", "", 15)} Keluar Akun</button>
                 </div>

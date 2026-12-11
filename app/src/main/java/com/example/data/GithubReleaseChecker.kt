@@ -41,6 +41,16 @@ object GithubReleaseChecker {
   private val CI_BUILD_MARKER = Regex("""\[kas-ci-build:(\d+)\]""")
   private val TAG_PATTERN = Regex("""^v?([0-9]+(?:\.[0-9]+)*)(?:-b(\d+))?""", RegexOption.IGNORE_CASE)
 
+  private val GITHUB_RELEASE_PAGE_PATTERN =
+    Regex(
+      """^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases(/latest|/tag/[^/?#]+)?/?(\?.*)?(#.*)?$""",
+      RegexOption.IGNORE_CASE,
+    )
+  private val DRIVE_FILE_PATTERN =
+    Regex("""^https://drive\.google\.com/file/d/([A-Za-z0-9_-]+)(?:/.*)?$""", RegexOption.IGNORE_CASE)
+  private val DRIVE_OPEN_PATTERN =
+    Regex("""^https://drive\.google\.com/open\?(?:.*&)?id=([A-Za-z0-9_-]+)(?:&.*)?$""", RegexOption.IGNORE_CASE)
+
   fun normalizeRepo(raw: String): String {
     val trimmed = raw.trim()
     if (trimmed.isBlank()) return ""
@@ -56,6 +66,47 @@ object GithubReleaseChecker {
     val repo = parts[1]
     val validPart = Regex("""^[A-Za-z0-9_.-]{1,64}$""")
     return if (validPart.matches(owner) && validPart.matches(repo)) "$owner/$repo" else ""
+  }
+
+  fun isGithubReleasePageUrl(rawUrl: String): Boolean {
+    val clean = rawUrl.trim()
+    return clean.isNotBlank() && GITHUB_RELEASE_PAGE_PATTERN.matches(clean)
+  }
+
+  fun normalizeDirectUrl(rawUrl: String): String {
+    val clean = rawUrl.trim()
+    if (clean.isBlank()) return ""
+    DRIVE_FILE_PATTERN.find(clean)?.groupValues?.getOrNull(1)?.let { fileId ->
+      return "https://drive.google.com/uc?export=download&id=$fileId"
+    }
+    DRIVE_OPEN_PATTERN.find(clean)?.groupValues?.getOrNull(1)?.let { fileId ->
+      return "https://drive.google.com/uc?export=download&id=$fileId"
+    }
+    return clean
+  }
+
+  fun isDirectApkUrl(rawUrl: String): Boolean {
+    val clean = rawUrl.trim()
+    if (!clean.startsWith("https://")) return false
+    if (clean.startsWith("https://play.google.com/", ignoreCase = true)) return false
+    if (isGithubReleasePageUrl(clean)) return false
+    return true
+  }
+
+  fun buildLatestDownloadFallback(repoInput: String, versionName: String = ""): String {
+    val repo = normalizeRepo(repoInput)
+    if (repo.isBlank()) return ""
+    val cleanVer =
+      versionName
+        .trim()
+        .removePrefix("v")
+        .removePrefix("V")
+        .takeWhile { !it.isWhitespace() }
+    return if (cleanVer.isNotBlank()) {
+      "https://github.com/$repo/releases/latest/download/Kas-Blok-D1-v$cleanVer.apk"
+    } else {
+      "https://github.com/$repo/releases/latest/download/Kas-Blok-D1-latest.apk"
+    }
   }
 
   fun resolveEffectiveRepo(
@@ -120,6 +171,7 @@ object GithubReleaseChecker {
       CI_BUILD_MARKER.find(rawBody)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: parsedBuildFromTag
 
     var apkUrl = ""
+    var fallbackApkUrl = ""
     val assets = root["assets"] as? List<*>
     if (assets != null) {
       for (item in assets) {
@@ -127,11 +179,15 @@ object GithubReleaseChecker {
         val assetName = (asset["name"] as? String).orEmpty()
         val downloadUrl = (asset["browser_download_url"] as? String).orEmpty().trim()
         if (assetName.endsWith(".apk", ignoreCase = true) && downloadUrl.startsWith("https://")) {
-          apkUrl = downloadUrl
-          break
+          if (fallbackApkUrl.isBlank()) fallbackApkUrl = downloadUrl
+          if (!assetName.endsWith("-latest.apk", ignoreCase = true)) {
+            apkUrl = downloadUrl
+            break
+          }
         }
       }
     }
+    if (apkUrl.isBlank()) apkUrl = fallbackApkUrl
 
     val cleanVersionName =
       parsedVerFromTag.ifBlank {
@@ -188,9 +244,23 @@ object GithubReleaseChecker {
     buildConfigRepo: String,
   ): AppUpdateInfo {
     val resolvedRepo = resolveEffectiveRepo(cloudInfo, buildConfigRepo)
+    val normalizedCloudUrl = normalizeDirectUrl(cloudInfo.downloadUrl)
+    val cloudDirectUrl = normalizedCloudUrl.takeIf { isDirectApkUrl(it) }.orEmpty()
+
     if (githubRelease == null) {
-      return if (resolvedRepo.isNotBlank() && cloudInfo.githubRepo != resolvedRepo) {
-        cloudInfo.copy(githubRepo = resolvedRepo)
+      val nextUrl =
+        cloudDirectUrl.ifBlank {
+          if (resolvedRepo.isNotBlank() && isGithubReleasePageUrl(cloudInfo.downloadUrl)) {
+            buildLatestDownloadFallback(resolvedRepo, cloudInfo.latestVersionName)
+          } else {
+            cloudInfo.downloadUrl
+          }
+        }
+      return if ((resolvedRepo.isNotBlank() && cloudInfo.githubRepo != resolvedRepo) || nextUrl != cloudInfo.downloadUrl) {
+        cloudInfo.copy(
+          githubRepo = resolvedRepo.ifBlank { cloudInfo.githubRepo },
+          downloadUrl = nextUrl,
+        )
       } else {
         cloudInfo
       }
@@ -198,6 +268,12 @@ object GithubReleaseChecker {
 
     val githubCandidate =
       githubRelease.toAppUpdateInfo(installedVersionCode).copy(githubRepo = resolvedRepo)
+    val githubDirectUrl =
+      githubRelease.apkDownloadUrl.ifBlank {
+        buildLatestDownloadFallback(resolvedRepo, githubCandidate.latestVersionName)
+      }
+    val effectiveGithubCandidate = githubCandidate.copy(downloadUrl = githubDirectUrl.ifBlank { githubCandidate.downloadUrl })
+
     val cloudAvailable =
       cloudInfo.isUpdateAvailable(
         installedVersionCode = installedVersionCode,
@@ -205,31 +281,36 @@ object GithubReleaseChecker {
         installedCiBuildNumber = installedCiBuild,
       )
     val githubAvailable =
-      githubCandidate.isUpdateAvailable(
+      effectiveGithubCandidate.isUpdateAvailable(
         installedVersionCode = installedVersionCode,
         installedVersionName = installedVersionName,
         installedCiBuildNumber = installedCiBuild,
         remoteCiBuildNumber = githubRelease.ciBuildNumber,
       )
 
+    val preferredUrl =
+      cloudDirectUrl
+        .ifBlank { effectiveGithubCandidate.downloadUrl }
+        .ifBlank { cloudInfo.downloadUrl }
+
     if (!cloudAvailable && !githubAvailable) {
       return cloudInfo.copy(
         githubRepo = resolvedRepo,
-        downloadUrl = cloudInfo.downloadUrl.ifBlank { githubCandidate.downloadUrl },
+        downloadUrl = preferredUrl,
       )
     }
 
     val githubIsNewerThanCloud =
-      AppUpdateInfo.compareSemanticVersions(githubCandidate.latestVersionName, cloudInfo.latestVersionName) > 0 ||
-        (githubCandidate.latestVersionCode > cloudInfo.latestVersionCode) ||
+      AppUpdateInfo.compareSemanticVersions(effectiveGithubCandidate.latestVersionName, cloudInfo.latestVersionName) > 0 ||
+        (effectiveGithubCandidate.latestVersionCode > cloudInfo.latestVersionCode) ||
         (githubAvailable && !cloudAvailable)
 
     return if (githubIsNewerThanCloud) {
-      githubCandidate
+      effectiveGithubCandidate
     } else {
       cloudInfo.copy(
         githubRepo = resolvedRepo,
-        downloadUrl = cloudInfo.downloadUrl.ifBlank { githubCandidate.downloadUrl },
+        downloadUrl = preferredUrl,
       )
     }
   }

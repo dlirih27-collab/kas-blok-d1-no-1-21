@@ -1,7 +1,12 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -69,6 +74,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,6 +98,7 @@ import com.example.data.AppUpdateInfo
 import com.example.data.BlokD1Directory
 import com.example.data.LedgerConfig
 import com.example.data.MonthlyTransactionsDoc
+import com.example.data.NotificationSettings
 import com.example.data.PaymentInfo
 import com.example.data.SessionRole
 import com.example.data.YearlyLedgerSummary
@@ -115,6 +122,7 @@ import com.example.ui.theme.JagoPurpleSoft
 import com.example.ui.theme.JagoSky
 import com.example.ui.theme.JagoSkySoft
 import com.example.ui.theme.ThemeMode
+import com.example.util.AccessRequestNotifier
 import com.example.util.ContactLauncher
 import com.example.util.CurrencyFormat
 import com.example.util.DuesReminderScheduler
@@ -167,6 +175,10 @@ fun ReportsAccountTab(
   themeMode: ThemeMode = ThemeMode.SYSTEM,
   onThemeModeChange: (ThemeMode) -> Unit = {},
   onMonthSelect: (Int) -> Unit = {},
+  notificationSettings: NotificationSettings = NotificationSettings(),
+  openApprovalsTrigger: Int = 0,
+  onSaveNotificationSettings: (enabled: Boolean, topic: String, onDone: (Result<Unit>) -> Unit) -> Unit = { _, _, cb -> cb(Result.success(Unit)) },
+  onTestNtfyNotification: (topic: String, onDone: (Result<Unit>) -> Unit) -> Unit = { _, cb -> cb(Result.success(Unit)) },
   onDeleteAccount: (onDone: (Result<Unit>) -> Unit) -> Unit = { it(Result.success(Unit)) },
 ) {
   val context = LocalContext.current
@@ -185,8 +197,16 @@ fun ReportsAccountTab(
   var showTreasurerMgmtDialog by remember { mutableStateOf(false) }
   var showAppUpdateDialog by remember { mutableStateOf(false) }
   var showAccessApprovalDialog by remember { mutableStateOf(false) }
+  var showAccessNotifDialog by remember { mutableStateOf(false) }
   var showPrivacyDialog by remember { mutableStateOf(false) }
   var showDeleteAccountDialog by remember { mutableStateOf(false) }
+  var bgCheckEnabled by remember { mutableStateOf(AccessRequestNotifier.isBgCheckEnabled(context)) }
+
+  LaunchedEffect(openApprovalsTrigger, isBendahara) {
+    if (openApprovalsTrigger > 0 && isBendahara) {
+      showAccessApprovalDialog = true
+    }
+  }
 
   var reminderSettings by remember { mutableStateOf(DuesReminderScheduler.loadSettings(context)) }
 
@@ -530,6 +550,26 @@ fun ReportsAccountTab(
                   badgeText = if (pendingAccessRequests.isNotEmpty()) "${pendingAccessRequests.size}" else null,
                   onClick = { showAccessApprovalDialog = true },
                   testTag = "manage_access_requests_button",
+                )
+                XeroAdminRowTile(
+                  icon = Icons.Default.NotificationsActive,
+                  iconBg = Emerald100,
+                  iconTint = Emerald900,
+                  title = "Notifikasi Persetujuan Warga",
+                  subtitle =
+                    buildString {
+                      append(
+                        if (notificationSettings.ntfyEnabled && notificationSettings.ntfyTopic.isNotBlank()) {
+                          "ntfy instan aktif"
+                        } else {
+                          "ntfy instan belum aktif"
+                        }
+                      )
+                      append(" · ")
+                      append(if (bgCheckEnabled) "Cek HP aktif" else "Cek HP nonaktif")
+                    },
+                  onClick = { showAccessNotifDialog = true },
+                  testTag = "manage_access_notif_button",
                 )
                 XeroAdminRowTile(
                   icon = Icons.Default.AccountBalance,
@@ -1238,6 +1278,23 @@ fun ReportsAccountTab(
     )
   }
 
+  if (showAccessNotifDialog && isBendahara) {
+    AccessNotificationSettingsDialog(
+      initialBgCheckEnabled = bgCheckEnabled,
+      initialSettings = notificationSettings,
+      isMutating = isMutating,
+      onBgCheckChanged = { enabled -> bgCheckEnabled = enabled },
+      onSaveNtfy = { enabled, topic, onDone ->
+        onSaveNotificationSettings(enabled, topic) { res ->
+          if (res.isSuccess) showAccessNotifDialog = false
+          onDone(res)
+        }
+      },
+      onTestNtfy = onTestNtfyNotification,
+      onDismiss = { showAccessNotifDialog = false },
+    )
+  }
+
   if (showPrivacyDialog) {
     PrivacyPolicyDialog(onDismiss = { showPrivacyDialog = false })
   }
@@ -1395,3 +1452,237 @@ private fun ReportMetricRow(
     )
   }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AccessNotificationSettingsDialog(
+  initialBgCheckEnabled: Boolean,
+  initialSettings: NotificationSettings,
+  isMutating: Boolean,
+  onBgCheckChanged: (Boolean) -> Unit,
+  onSaveNtfy: (enabled: Boolean, topic: String, onDone: (Result<Unit>) -> Unit) -> Unit,
+  onTestNtfy: (topic: String, onDone: (Result<Unit>) -> Unit) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val context = LocalContext.current
+  var bgEnabled by remember { mutableStateOf(initialBgCheckEnabled) }
+  var ntfyEnabled by remember { mutableStateOf(initialSettings.ntfyEnabled) }
+  var ntfyTopic by remember {
+    mutableStateOf(
+      initialSettings.ntfyTopic.ifBlank { AccessRequestNotifier.generateDefaultTopic() }
+    )
+  }
+  var err by remember { mutableStateOf<String?>(null) }
+
+  val notifPermLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      if (granted) {
+        AccessRequestNotifier.setBgCheckEnabled(context, true)
+        bgEnabled = true
+        onBgCheckChanged(true)
+        Toast.makeText(
+          context,
+          "Notifikasi otomatis HP aktif (tiap ~15 menit).",
+          Toast.LENGTH_SHORT,
+        ).show()
+      } else {
+        bgEnabled = false
+        AccessRequestNotifier.setBgCheckEnabled(context, false)
+        onBgCheckChanged(false)
+        Toast.makeText(
+          context,
+          "Izin notifikasi ditolak di pengaturan HP.",
+          Toast.LENGTH_LONG,
+        ).show()
+      }
+    }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Notifikasi Persetujuan Warga") },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        // Opsi 3: Notifikasi Lokal & Cek Latar Belakang HP Android
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+              Text(
+                text = "Cek Otomatis HP Android",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Text(
+                text = "Cek pengajuan warga tiap ~15 menit walau aplikasi ditutup (gratis tanpa layanan tambahan).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Switch(
+              checked = bgEnabled,
+              onCheckedChange = { checked ->
+                if (!checked) {
+                  AccessRequestNotifier.setBgCheckEnabled(context, false)
+                  bgEnabled = false
+                  onBgCheckChanged(false)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                  ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                  notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                  AccessRequestNotifier.setBgCheckEnabled(context, true)
+                  bgEnabled = true
+                  onBgCheckChanged(true)
+                }
+              },
+              modifier = Modifier.testTag("access_bg_check_switch"),
+            )
+          }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        // Opsi 1: Notifikasi Instan via ntfy (1-2 detik)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+              text = "Notifikasi Instan (ntfy · 1–2 Detik)",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+              text = "Kirim push langsung ke aplikasi ntfy di HP Bendahara tepat saat warga mengajukan akses.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = ntfyEnabled,
+            onCheckedChange = {
+              ntfyEnabled = it
+              err = null
+            },
+            modifier = Modifier.testTag("ntfy_enabled_switch"),
+          )
+        }
+
+        OutlinedTextField(
+          value = ntfyTopic,
+          onValueChange = {
+            ntfyTopic = it.take(64)
+            err = null
+          },
+          label = { Text("Nama Topik Rahasia ntfy") },
+          placeholder = { Text("misal: kas-blok-d1-rahasia123") },
+          supportingText = {
+            Text("8–64 karakter (huruf, angka, '-' atau '_'). Jangan bagikan nama topik ke warga.")
+          },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("ntfy_topic_input"),
+        )
+
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          OutlinedButton(
+            onClick = {
+              ntfyTopic = AccessRequestNotifier.generateDefaultTopic()
+              err = null
+            },
+          ) {
+            Text("Buat Acak")
+          }
+          OutlinedButton(
+            onClick = {
+              val clean = AccessRequestNotifier.normalizeNtfyTopic(ntfyTopic)
+              val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+              cm.setPrimaryClip(ClipData.newPlainText("Topik ntfy", clean))
+              Toast.makeText(context, "Topik ntfy disalin.", Toast.LENGTH_SHORT).show()
+            },
+          ) {
+            Text("Salin Topik")
+          }
+          OutlinedButton(
+            onClick = {
+              val clean = AccessRequestNotifier.normalizeNtfyTopic(ntfyTopic)
+              if (!AccessRequestNotifier.isValidNtfyTopic(clean)) {
+                err = "Isi nama topik valid (8–64 karakter) terlebih dahulu."
+              } else {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://ntfy.sh/$clean"))
+                context.startActivity(intent)
+              }
+            },
+          ) {
+            Text("Buka ntfy.sh")
+          }
+          OutlinedButton(
+            enabled = !isMutating,
+            onClick = {
+              err = null
+              onTestNtfy(ntfyTopic) { res ->
+                res.onFailure { err = it.localizedMessage ?: "Gagal menguji notifikasi." }
+              }
+            },
+          ) {
+            Text("Uji Kirim")
+          }
+        }
+
+        Surface(
+          color = JagoSkySoft.copy(alpha = 0.6f),
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(
+            text = "Cara aktifkan di HP Bendahara:\n1. Pasang aplikasi \"ntfy\" (Play Store / App Store) atau buka ntfy.sh.\n2. Tekan '+' (Subscribe) dan tempel Nama Topik di atas.\n3. Aktifkan sakelar ntfy lalu tekan Simpan.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(10.dp),
+          )
+        }
+
+        if (err != null) {
+          Text(
+            text = err!!,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        enabled = !isMutating,
+        onClick = {
+          err = null
+          onSaveNtfy(ntfyEnabled, ntfyTopic) { res ->
+            res.onFailure { err = it.localizedMessage ?: "Gagal menyimpan pengaturan." }
+          }
+        },
+        modifier = Modifier.testTag("save_access_notif_button"),
+      ) {
+        Text("Simpan")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("Tutup") }
+    },
+  )
+}
+

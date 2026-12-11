@@ -769,3 +769,35 @@ test("House tenant history subcollection allows member reads and treasurer-only 
     adminDb.collection("ledgers").doc(LEDGER_ID).collection("tenants").doc("ten_1").delete()
   );
 });
+
+test("appMeta/notifications allows verified users to read, restricts writes to Bendahara", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = authedDb(ADMIN_UID, ADMIN_EMAIL);
+  const wargaDb = authedDb(WARGA_UID, WARGA_EMAIL);
+
+  await assertFails(unauthDb.collection("appMeta").doc("notifications").get());
+  await assertFails(adminDb.collection("appMeta").get());
+
+  await assertFails(
+    wargaDb.collection("appMeta").doc("notifications").set({
+      ntfyEnabled: true,
+      ntfyTopic: "kas-blok-d1-test1234",
+      updatedBy: WARGA_UID,
+      createdAt: pastDate(),
+      updatedAt: pastDate(),
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("appMeta").doc("notifications").set({
+      ntfyEnabled: true,
+      ntfyTopic: "kas-blok-d1-test1234",
+      updatedBy: ADMIN_UID,
+      createdAt: pastDate(),
+      updatedAt: pastDate(),
+    })
+  );
+
+  await assertSucceeds(wargaDb.collection("appMeta").doc("notifications").get());
+  await assertFails(adminDb.collection("appMeta").doc("notifications").delete());
+});

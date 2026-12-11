@@ -62,17 +62,19 @@ import com.example.ui.theme.Amber600
 import com.example.ui.theme.Emerald600
 
 fun resolveUpdateDownloadUrl(appUpdate: AppUpdateInfo): String {
-  val explicit = appUpdate.downloadUrl.trim()
-  if (explicit.startsWith("https://") && !explicit.startsWith("https://play.google.com/", ignoreCase = true)) {
-    return explicit
+  val normalized = GithubReleaseChecker.normalizeDirectUrl(appUpdate.downloadUrl)
+  if (GithubReleaseChecker.isDirectApkUrl(normalized)) {
+    return normalized
   }
   val repo = GithubReleaseChecker.resolveEffectiveRepo(appUpdate, BuildConfig.GITHUB_REPO)
-  if (repo.isNotBlank()) return "https://github.com/$repo/releases/latest"
+  if (repo.isNotBlank()) {
+    return GithubReleaseChecker.buildLatestDownloadFallback(repo, appUpdate.latestVersionName)
+  }
   return ""
 }
 
 fun openAppUpdateDownload(context: Context, url: String) {
-  val clean = url.trim()
+  val clean = GithubReleaseChecker.normalizeDirectUrl(url)
   if (!clean.startsWith("https://")) {
     Toast.makeText(
       context,
@@ -223,8 +225,8 @@ fun AppUpdateBannerCard(
           Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(8.dp))
           Text(
-            if (downloadUrl.endsWith(".apk", ignoreCase = true)) {
-              "Unduh Langsung APK (Gratis)"
+            if (GithubReleaseChecker.isDirectApkUrl(downloadUrl)) {
+              "Unduh Langsung APK (v${appUpdate.latestVersionName.ifBlank { BuildConfig.VERSION_NAME }})"
             } else if (downloadUrl.startsWith("https://")) {
               "Unduh Pembaruan (v${appUpdate.latestVersionName})"
             } else {
@@ -438,7 +440,8 @@ fun EditAppUpdateDialog(
     GithubReleaseChecker.resolveEffectiveRepo(initialInfo, BuildConfig.GITHUB_REPO)
   val initialNonPlayUrl =
     initialInfo.downloadUrl.takeUnless {
-      it.startsWith("https://play.google.com/", ignoreCase = true)
+      it.startsWith("https://play.google.com/", ignoreCase = true) ||
+        GithubReleaseChecker.isGithubReleasePageUrl(it)
     }.orEmpty()
 
   var versionName by remember { mutableStateOf(defaultName) }
@@ -457,7 +460,7 @@ fun EditAppUpdateDialog(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(
-          text = "100% gratis tanpa biaya Google Play. Cukup isi repositori GitHub publik (otomatis terisi saat dibangun via GitHub Actions) atau tempel link APK dari Google Drive. Perubahan nama warga, iuran, & mutasi sudah tersinkron cloud tanpa update APK.",
+          text = "Isi Repo GitHub publik lalu kosongkan kolom Link Langsung APK agar aplikasi & website otomatis mengunduh file .apk terbaru dalam 1 klik (bukan membuka halaman rilis). Atau tempel langsung link file .apk / Google Drive.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -507,8 +510,8 @@ fun EditAppUpdateDialog(
             downloadUrl = it.take(300)
             errorText = null
           },
-          label = { Text("Link Cadangan APK (Google Drive / GitHub)") },
-          placeholder = { Text("https://drive.google.com/...") },
+          label = { Text("Link Langsung File APK (Opsional)") },
+          placeholder = { Text("https://.../Kas-Blok-D1.apk atau Google Drive") },
           singleLine = true,
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
           modifier = Modifier.fillMaxWidth().testTag("update_download_url_input"),
@@ -544,7 +547,7 @@ fun EditAppUpdateDialog(
             errorText = "Format repo GitHub tidak valid. Gunakan: pemilik/nama-repo"
             return@Button
           }
-          val cleanUrl = downloadUrl.trim()
+          val rawUrl = downloadUrl.trim()
           if (versionName.trim().isEmpty()) {
             errorText = "Nama versi wajib diisi."
             return@Button
@@ -553,21 +556,22 @@ fun EditAppUpdateDialog(
             errorText = "Kode build minimal 1."
             return@Button
           }
-          if (cleanUrl.isNotEmpty() && !cleanUrl.startsWith("https://")) {
+          if (rawUrl.isNotEmpty() && !rawUrl.startsWith("https://")) {
             errorText = "Link unduhan wajib diawali https://."
             return@Button
           }
+          val extractedRepo =
+            cleanRepo.ifBlank { GithubReleaseChecker.normalizeRepo(rawUrl) }
+          val normalizedUrl = GithubReleaseChecker.normalizeDirectUrl(rawUrl)
           val effectiveUrl =
-            cleanUrl.ifBlank {
-              if (cleanRepo.isNotBlank()) "https://github.com/$cleanRepo/releases/latest" else ""
-            }
+            if (GithubReleaseChecker.isGithubReleasePageUrl(normalizedUrl)) "" else normalizedUrl
           onSave(
             AppUpdateInfo(
               latestVersionCode = parsedCode,
               latestVersionName = versionName.trim(),
               downloadUrl = effectiveUrl,
               releaseNotes = releaseNotes.trim(),
-              githubRepo = cleanRepo,
+              githubRepo = extractedRepo,
             ),
           ) { res ->
             res.fold(

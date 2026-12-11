@@ -225,6 +225,12 @@ data class PaymentInfo(
   }
 }
 
+data class NotificationSettings(
+  val ntfyEnabled: Boolean = false,
+  val ntfyTopic: String = "",
+  val updatedBy: String = "",
+)
+
 data class AppUpdateInfo(
   val latestVersionCode: Long = 0L,
   val latestVersionName: String = "",

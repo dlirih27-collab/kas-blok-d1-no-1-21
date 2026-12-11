@@ -19,6 +19,7 @@ import com.example.data.HouseTenantRecord
 import com.example.data.LedgerConfig
 import com.example.data.MigrationUiState
 import com.example.data.MonthlyTransactionsDoc
+import com.example.data.NotificationSettings
 import com.example.data.PaymentInfo
 import com.example.data.PinSecurity
 import com.example.data.RelationalCsvTable
@@ -31,6 +32,7 @@ import com.example.data.TreasuryRepository
 import com.example.data.UiState
 import com.example.data.YearlyLedgerSummary
 import com.example.data.unwrapFirestoreError
+import com.example.util.AccessRequestNotifier
 import java.util.Calendar
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -42,6 +44,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -259,8 +262,18 @@ class TreasuryViewModel(
         initialValue = null,
       )
 
+  private val isAuthorizedTreasurerFlow =
+    ledgerState
+      .map { state ->
+        state is UiState.Success && state.data.isUserAuthorizedTreasurer(currentUserId, currentUserEmail)
+      }
+      .distinctUntilChanged()
+
   val pendingAccessRequestsState: StateFlow<List<AccessRequest>> =
-    combine(_isReady, _sessionRole) { ready, role -> ready && role is SessionRole.Bendahara }
+    combine(_isReady, _sessionRole, isAuthorizedTreasurerFlow) { ready, role, isTreasurer ->
+        ready && (role is SessionRole.Bendahara || isTreasurer)
+      }
+      .distinctUntilChanged()
       .flatMapLatest { shouldListen ->
         if (!shouldListen) {
           flowOf(emptyList())
@@ -278,6 +291,28 @@ class TreasuryViewModel(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
         initialValue = emptyList(),
+      )
+
+  val notificationSettingsState: StateFlow<NotificationSettings> =
+    combine(_isReady, isAuthorizedTreasurerFlow) { ready, isTreasurer -> ready && isTreasurer }
+      .distinctUntilChanged()
+      .flatMapLatest { shouldListen ->
+        if (!shouldListen) {
+          flowOf(NotificationSettings())
+        } else {
+          repository
+            .observeNotificationSettings()
+            .catch { error ->
+              val root = unwrapFirestoreError(error) ?: throw error
+              Log.w(TAG, "Error observing notification settings", root)
+              emit(NotificationSettings())
+            }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = NotificationSettings(),
       )
 
   init {
@@ -423,6 +458,56 @@ class TreasuryViewModel(
       if (res.isSuccess) {
         _snackbarEvents.tryEmit("Pengajuan ${request.requesterEmail} ditolak.")
       }
+      onDone(res)
+    }
+  }
+
+  fun updateNotificationSettings(
+    enabled: Boolean,
+    topic: String,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) {
+      onDone(Result.failure(IllegalStateException("Hanya Bendahara yang dapat mengatur notifikasi.")))
+      return
+    }
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.updateNotificationSettings(enabled, topic)
+      _isMutating.value = false
+      res.fold(
+        onSuccess = {
+          _snackbarEvents.tryEmit(
+            if (enabled) "Notifikasi instan ntfy aktif dan tersimpan."
+            else "Notifikasi instan ntfy dinonaktifkan."
+          )
+        },
+        onFailure = { err ->
+          _snackbarEvents.tryEmit(err.localizedMessage ?: "Gagal menyimpan pengaturan notifikasi.")
+        },
+      )
+      onDone(res)
+    }
+  }
+
+  fun sendTestNtfyNotification(
+    topic: String,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) {
+      onDone(Result.failure(IllegalStateException("Hanya Bendahara yang dapat menguji notifikasi.")))
+      return
+    }
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = AccessRequestNotifier.sendNtfyTestNotification(topic)
+      _isMutating.value = false
+      res.fold(
+        onSuccess = { _snackbarEvents.tryEmit("Notifikasi uji coba terkirim ke topik ntfy.") },
+        onFailure = { err ->
+          _snackbarEvents.tryEmit(err.localizedMessage ?: "Gagal mengirim uji coba ke ntfy.sh.")
+        },
+      )
       onDone(res)
     }
   }
@@ -769,11 +854,14 @@ class TreasuryViewModel(
 
     if (needsVersionBump || needsRepoFill) {
       val nextRepo = currentCloud.githubRepo.ifBlank { ciRepo }
+      val normalizedExisting = GithubReleaseChecker.normalizeDirectUrl(currentCloud.downloadUrl)
       val nextUrl =
-        currentCloud.downloadUrl.takeIf {
-          it.startsWith("https://") && !it.startsWith("https://play.google.com/", ignoreCase = true)
+        when {
+          GithubReleaseChecker.isDirectApkUrl(normalizedExisting) -> normalizedExisting
+          _liveGithubRelease.value?.apkDownloadUrl?.startsWith("https://") == true ->
+            _liveGithubRelease.value!!.apkDownloadUrl
+          else -> ""
         }
-          ?: if (nextRepo.isNotBlank()) "https://github.com/$nextRepo/releases/latest" else ""
       val updated =
         currentCloud.copy(
           latestVersionCode = maxOf(installedLong, currentCloud.latestVersionCode),

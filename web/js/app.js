@@ -1,10 +1,15 @@
-import { DEFAULT_GITHUB_REPO, WEB_APP_VERSION } from "../firebase-config.js";
+import {
+  DEFAULT_APK_DOWNLOAD_URL,
+  DEFAULT_GITHUB_REPO,
+  WEB_APP_VERSION
+} from "../firebase-config.js";
 import {
   BlokD1Directory,
   CurrencyFormat,
   escapeHtml,
   GithubReleaseHelper,
   ImageCompression,
+  NtfyHelper,
   PinSecurity
 } from "./directory.js";
 import { icon } from "./icons.js";
@@ -58,6 +63,7 @@ const state = {
   tenantHistory: [],
   myAccessRequest: null,
   pendingAccessRequests: [],
+  notificationSettings: { ntfyEnabled: false, ntfyTopic: "", updatedBy: "" },
   sessionRole: null,
   selectedYear: Math.min(2030, Math.max(2024, now.getFullYear())),
   selectedMonth: now.getMonth() + 1,
@@ -98,6 +104,8 @@ const state = {
     window.matchMedia("(display-mode: standalone)").matches || Boolean(window.navigator.standalone),
   isIos: /iphone|ipad|ipod/i.test(navigator.userAgent),
   githubRelease: null,
+  githubReleaseRepo: "",
+  resolvedApkInfo: null,
   modalHtml: ""
 };
 
@@ -130,6 +138,116 @@ function showToast(msg, isError = false) {
   }, 3400);
 }
 
+const SEEN_PENDING_KEY = "kas_blok_d1_seen_pending";
+const BASE_DOC_TITLE = document.title || "Kas Warga Blok D1 No. 1-21";
+
+function readSeenPendingIds() {
+  try {
+    const raw = localStorage.getItem(SEEN_PENDING_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSeenPendingIds(ids) {
+  try {
+    localStorage.setItem(SEEN_PENDING_KEY, JSON.stringify(ids));
+  } catch {
+    // Ignore storage quota error
+  }
+}
+
+function clearSeenPendingIds() {
+  try {
+    localStorage.removeItem(SEEN_PENDING_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+function playNotificationChime() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const nowTime = ctx.currentTime;
+    const playNote = (freq, startOffset, duration) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, nowTime + startOffset);
+      gain.gain.setValueAtTime(0.0001, nowTime + startOffset);
+      gain.gain.exponentialRampToValueAtTime(0.08, nowTime + startOffset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, nowTime + startOffset + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(nowTime + startOffset);
+      osc.stop(nowTime + startOffset + duration);
+    };
+    playNote(880, 0, 0.16);
+    playNote(1174.66, 0.13, 0.24);
+    setTimeout(() => ctx.close().catch(() => {}), 700);
+  } catch {
+    // Ignore autoplay restriction
+  }
+}
+
+function notifyNewPendingRequests(list) {
+  document.title = list.length > 0 ? `(${list.length}) ${BASE_DOC_TITLE}` : BASE_DOC_TITLE;
+  if (list.length === 0) {
+    clearSeenPendingIds();
+    return;
+  }
+  const currentIds = list.map((r) => r.userId || r.id).filter(Boolean);
+  const seen = new Set(readSeenPendingIds());
+  const unseen = list.filter((r) => {
+    const id = r.userId || r.id;
+    return id && !seen.has(id);
+  });
+  writeSeenPendingIds(currentIds);
+  if (unseen.length === 0) return;
+
+  const first = unseen[0];
+  const toastMsg =
+    unseen.length === 1
+      ? `Permintaan akses baru: ${first.requesterName} (${first.requestedHouseId})`
+      : `${unseen.length} warga baru meminta persetujuan akses.`;
+  showToast(toastMsg);
+  playNotificationChime();
+
+  if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+    try {
+      const title =
+        unseen.length === 1
+          ? `Permintaan Akses Baru · ${first.requestedHouseId}`
+          : `${list.length} Warga Menunggu Persetujuan`;
+      const body =
+        unseen.length === 1
+          ? `${first.requesterName} mengajukan akses rumah ${first.requestedHouseId}. Klik untuk meninjau.`
+          : unseen
+              .slice(0, 3)
+              .map((r) => `${r.requestedHouseId} (${r.requesterName})`)
+              .join(", ");
+      const n = new Notification(title, {
+        body,
+        icon: "./assets/icon-192.png",
+        tag: "kas-blok-d1-access-request"
+      });
+      n.onclick = () => {
+        window.focus();
+        if (isTreasurerSessionActive()) {
+          openModal(renderAccessApprovalModal(state.pendingAccessRequests));
+        }
+        n.close();
+      };
+    } catch {
+      // Ignore browser notification failure
+    }
+  }
+}
+
 function openModal(html) {
   state.modalHtml = html;
   const host = document.getElementById("modalHost");
@@ -147,6 +265,10 @@ function closeModal() {
 }
 
 function render() {
+  state.resolvedApkInfo = resolveApkInfo();
+  if (state.resolvedApkInfo?.apkUrl) {
+    writeCachedApkInfo(state.resolvedApkInfo.apkUrl, state.resolvedApkInfo.apkVersionLabel);
+  }
   const root = document.getElementById("appRoot");
   if (!root) return;
 
@@ -270,12 +392,22 @@ function subscribePeriodListeners() {
   }
 }
 
-async function resolveGithubApkOnce() {
+async function resolveGithubApkOnce(force = false) {
   const appUpdate = state.ledgerConfig?.appUpdate || {};
   const repo = GithubReleaseHelper.resolveEffectiveRepo(appUpdate, DEFAULT_GITHUB_REPO);
-  if (!repo) return;
+  if (!repo) {
+    state.githubRelease = null;
+    state.githubReleaseRepo = "";
+    return;
+  }
+  if (!force && state.githubReleaseRepo === repo && state.githubRelease) return;
   try {
-    state.githubRelease = await GithubReleaseHelper.fetchLatestRelease(repo);
+    const rel = await GithubReleaseHelper.fetchLatestRelease(repo);
+    state.githubReleaseRepo = repo;
+    if (rel) {
+      state.githubRelease = rel;
+      render();
+    }
   } catch {
     // Optional GitHub release fetch
   }
@@ -296,6 +428,13 @@ function startLedgerListeners() {
             unsubs.push(
               TreasuryRepo.observePendingAccessRequests((list) => {
                 state.pendingAccessRequests = list;
+                notifyNewPendingRequests(list);
+                render();
+              })
+            );
+            unsubs.push(
+              TreasuryRepo.observeNotificationSettings((ns) => {
+                state.notificationSettings = ns;
                 render();
               })
             );
@@ -408,21 +547,75 @@ function buildTextReport() {
   ].join("\n");
 }
 
-function resolveApkInfo() {
-  const up = state.ledgerConfig?.appUpdate || {};
-  const direct = String(up.downloadUrl || "").trim();
-  const apkUrl = direct.startsWith("https://")
-    ? direct
-    : state.githubRelease?.apkUrl || "";
-  const releasePageUrl =
-    state.githubRelease?.releasePageUrl ||
-    (up.githubRepo ? `https://github.com/${up.githubRepo}/releases/latest` : "");
-  const apkVersionLabel = up.latestVersionName || state.githubRelease?.versionName || WEB_APP_VERSION;
-  return { apkUrl, releasePageUrl, apkVersionLabel };
+const APK_CACHE_KEY = "kas_blok_d1_apk_cache";
+
+function readCachedApkInfo() {
+  try {
+    const raw = localStorage.getItem(APK_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.apkUrl === "string" &&
+      GithubReleaseHelper.isDirectApkUrl(parsed.apkUrl)
+    ) {
+      return parsed;
+    }
+  } catch {
+    // Ignore invalid storage cache
+  }
+  return null;
 }
 
-function openInstallModal() {
-  const { apkUrl, releasePageUrl, apkVersionLabel } = resolveApkInfo();
+function writeCachedApkInfo(apkUrl, apkVersionLabel) {
+  try {
+    if (apkUrl && GithubReleaseHelper.isDirectApkUrl(apkUrl)) {
+      localStorage.setItem(APK_CACHE_KEY, JSON.stringify({ apkUrl, apkVersionLabel }));
+    }
+  } catch {
+    // Ignore storage quota error
+  }
+}
+
+function resolveApkInfo() {
+  const up = state.ledgerConfig?.appUpdate || {};
+  const fallbackConfigUrl = GithubReleaseHelper.normalizeDirectUrl(DEFAULT_APK_DOWNLOAD_URL);
+  const rawDirect = GithubReleaseHelper.normalizeDirectUrl(up.downloadUrl || "");
+  const explicitDirect = GithubReleaseHelper.isDirectApkUrl(rawDirect)
+    ? rawDirect
+    : GithubReleaseHelper.isDirectApkUrl(fallbackConfigUrl)
+      ? fallbackConfigUrl
+      : "";
+
+  const repo = GithubReleaseHelper.resolveEffectiveRepo(up, DEFAULT_GITHUB_REPO);
+  const githubApk = state.githubRelease?.apkUrl || "";
+  const apkVersionLabel =
+    up.latestVersionName || state.githubRelease?.versionName || WEB_APP_VERSION;
+
+  let apkUrl = explicitDirect || githubApk;
+  if (!apkUrl && repo) {
+    apkUrl = GithubReleaseHelper.buildLatestDownloadFallback(repo, apkVersionLabel);
+  }
+  if (!apkUrl && !state.ledgerConfig) {
+    const cached = readCachedApkInfo();
+    if (cached?.apkUrl) apkUrl = cached.apkUrl;
+  }
+
+  const releasePageUrl =
+    state.githubRelease?.releasePageUrl ||
+    (repo ? `https://github.com/${repo}/releases/latest` : "");
+
+  return {
+    apkUrl,
+    releasePageUrl,
+    apkVersionLabel,
+    isDirectFile: GithubReleaseHelper.isDirectFileAssetUrl(apkUrl)
+  };
+}
+
+async function openInstallModal() {
+  await resolveGithubApkOnce();
+  const { apkUrl, releasePageUrl, apkVersionLabel, isDirectFile } = resolveApkInfo();
   openModal(
     renderInstallAppModal({
       canPromptPwa: Boolean(state.deferredInstallPrompt),
@@ -430,7 +623,8 @@ function openInstallModal() {
       isIos: state.isIos,
       apkUrl,
       apkVersionLabel,
-      releasePageUrl
+      releasePageUrl,
+      isDirectFile
     })
   );
 }
@@ -562,6 +756,8 @@ document.addEventListener("click", async (e) => {
     if (action === "signout") {
       state.profileMenuOpen = false;
       closeModal();
+      document.title = BASE_DOC_TITLE;
+      clearSeenPendingIds();
       await WebAuthService.signOutGoogle();
       return;
     }
@@ -1177,6 +1373,62 @@ document.addEventListener("click", async (e) => {
       return;
     }
 
+    if (action === "request-browser-notif") {
+      if (typeof Notification === "undefined") {
+        showToast("Browser ini tidak mendukung notifikasi desktop.", true);
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm === "granted") {
+        showToast("Notifikasi browser berhasil diaktifkan!");
+      } else {
+        showToast("Izin notifikasi belum diberikan di browser.", true);
+      }
+      if (isTreasurerSessionActive()) {
+        openModal(renderSimpleTreasurerModals("ntfy-settings", state));
+      }
+      render();
+      return;
+    }
+
+    if (action === "gen-ntfy-topic") {
+      const inp = document.getElementById("ntfyTopicInput");
+      if (inp) inp.value = NtfyHelper.generateDefaultTopic();
+      return;
+    }
+
+    if (action === "copy-ntfy-topic") {
+      const inp = document.getElementById("ntfyTopicInput");
+      const val = NtfyHelper.normalizeTopic(inp?.value || "");
+      if (!val) {
+        showToast("Nama topik masih kosong.", true);
+        return;
+      }
+      await navigator.clipboard.writeText(val);
+      showToast("Nama topik ntfy disalin!");
+      return;
+    }
+
+    if (action === "open-ntfy-link") {
+      const inp = document.getElementById("ntfyTopicInput");
+      const val = NtfyHelper.normalizeTopic(inp?.value || "");
+      if (!NtfyHelper.isValidTopic(val)) {
+        showToast("Isi nama topik valid (8-64 karakter) terlebih dahulu.", true);
+        return;
+      }
+      window.open(`https://ntfy.sh/${val}`, "_blank", "noopener");
+      return;
+    }
+
+    if (action === "test-ntfy") {
+      if (!isTreasurerSessionActive()) return;
+      const inp = document.getElementById("ntfyTopicInput");
+      const val = inp?.value || "";
+      await TreasuryRepo.sendNtfyTest(val);
+      showToast("Notifikasi uji coba terkirim ke ntfy!");
+      return;
+    }
+
     if (action === "fetch-prev-balance") {
       if (!isTreasurerSessionActive()) return;
       const prev = await TreasuryRepo.fetchPreviousYearEndingBalance(state.selectedYear);
@@ -1491,8 +1743,27 @@ document.addEventListener("submit", async (e) => {
         downloadUrl: fd.get("downloadUrl"),
         releaseNotes: fd.get("releaseNotes")
       });
+      state.githubRelease = null;
+      state.githubReleaseRepo = "";
+      await resolveGithubApkOnce(true);
       showToast("Pengaturan link APK & rilis disimpan.");
       closeModal();
+      render();
+      return;
+    }
+
+    if (form.id === "ntfySettingsForm") {
+      if (!isTreasurerSessionActive()) return;
+      const ntfyEnabled = fd.get("ntfyEnabled") === "on";
+      const ntfyTopic = String(fd.get("ntfyTopic") || "");
+      await TreasuryRepo.updateNotificationSettings(ntfyEnabled, ntfyTopic);
+      showToast(
+        ntfyEnabled
+          ? "Notifikasi instan ntfy aktif & tersimpan."
+          : "Pengaturan notifikasi persetujuan disimpan."
+      );
+      closeModal();
+      render();
     }
   } catch (err) {
     showToast(err?.message || "Gagal memproses permintaan.", true);
@@ -1518,6 +1789,7 @@ if ("serviceWorker" in navigator) {
 }
 
 applyTheme();
+resolveGithubApkOnce();
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 
 WebAuthService.checkRedirect();
@@ -1527,6 +1799,10 @@ WebAuthService.observeAuth((user) => {
     bootstrapUserSession(user);
   } else {
     clearAllUnsubs();
+    document.title = BASE_DOC_TITLE;
+    clearSeenPendingIds();
+    state.pendingAccessRequests = [];
+    state.notificationSettings = { ntfyEnabled: false, ntfyTopic: "", updatedBy: "" };
     state.sessionRole = null;
     state.ledgerConfig = null;
     state.yearTransactions = null;

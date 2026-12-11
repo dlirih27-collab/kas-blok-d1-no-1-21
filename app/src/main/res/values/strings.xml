@@ -11,4 +11,6 @@
     <string name="mode_bendahara_label">Mode Bendahara (Kelola)</string>
     <string name="reminder_channel_name">Pengingat Iuran Kas Blok D1</string>
     <string name="reminder_channel_desc">Notifikasi pengingat jatuh tempo iuran bulanan warga Blok D1.</string>
+    <string name="access_request_channel_name">Persetujuan Akses Warga</string>
+    <string name="access_request_channel_desc">Notifikasi saat ada warga Blok D1 mengajukan persetujuan akses akun ke Bendahara.</string>
 </resources>

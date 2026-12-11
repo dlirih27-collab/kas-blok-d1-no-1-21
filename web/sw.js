@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kas-blok-d1-web-v2';
+const CACHE_NAME = 'kas-blok-d1-web-v5';
 const APP_SHELL_FILES = [
   './',
   './index.html',

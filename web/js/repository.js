@@ -28,6 +28,7 @@ import {
   BlokD1Directory,
   formatShortDate,
   GithubReleaseHelper,
+  NtfyHelper,
   PhoneFormat,
   PinSecurity
 } from "./directory.js";
@@ -95,6 +96,10 @@ function accessRequestsCol() {
 
 function accessRequestRef(uid) {
   return doc(db, "accessRequests", uid);
+}
+
+function notificationMetaRef() {
+  return doc(db, "appMeta", "notifications");
 }
 
 function makeUuidShort(prefix) {
@@ -408,6 +413,108 @@ export const TreasuryRepo = {
       createdAt: createdAt || serverTimestamp(),
       updatedAt: serverTimestamp()
     });
+    try {
+      const cfg = await this.fetchNotificationSettingsOnce();
+      if (cfg.ntfyEnabled && NtfyHelper.isValidTopic(cfg.ntfyTopic)) {
+        await this.sendNtfyNotification(cfg.ntfyTopic, houseId, cleanName);
+      }
+    } catch {
+      // Abaikan gangguan ntfy agar pengajuan akses tetap tersimpan sukses
+    }
+  },
+
+  observeNotificationSettings(onData) {
+    return onSnapshot(
+      notificationMetaRef(),
+      (snap) => {
+        if (!snap.exists()) {
+          onData({ ntfyEnabled: false, ntfyTopic: "", updatedBy: "" });
+        } else {
+          const d = snap.data() || {};
+          onData({
+            ntfyEnabled: Boolean(d.ntfyEnabled),
+            ntfyTopic: String(d.ntfyTopic || ""),
+            updatedBy: String(d.updatedBy || "")
+          });
+        }
+      },
+      () => onData({ ntfyEnabled: false, ntfyTopic: "", updatedBy: "" })
+    );
+  },
+
+  async fetchNotificationSettingsOnce() {
+    try {
+      const snap = await getDoc(notificationMetaRef());
+      if (!snap.exists()) return { ntfyEnabled: false, ntfyTopic: "", updatedBy: "" };
+      const d = snap.data() || {};
+      return {
+        ntfyEnabled: Boolean(d.ntfyEnabled),
+        ntfyTopic: String(d.ntfyTopic || ""),
+        updatedBy: String(d.updatedBy || "")
+      };
+    } catch {
+      return { ntfyEnabled: false, ntfyTopic: "", updatedBy: "" };
+    }
+  },
+
+  async updateNotificationSettings(enabled, rawTopic) {
+    const user = requireUser();
+    const cleanTopic = NtfyHelper.normalizeTopic(rawTopic);
+    if (enabled || cleanTopic) {
+      if (!NtfyHelper.isValidTopic(cleanTopic)) {
+        throw new Error("Topik ntfy wajib 8-64 karakter (huruf, angka, '-' atau '_').");
+      }
+    }
+    const ref = notificationMetaRef();
+    const existing = await getDoc(ref);
+    const createdAt = existing.exists() ? existing.data()?.createdAt : null;
+    await setDoc(ref, {
+      ntfyEnabled: Boolean(enabled),
+      ntfyTopic: cleanTopic,
+      updatedBy: user.uid,
+      createdAt: createdAt || serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  },
+
+  async sendNtfyNotification(topicInput, houseId, residentName) {
+    const topic = NtfyHelper.normalizeTopic(topicInput);
+    if (!NtfyHelper.isValidTopic(topic)) {
+      throw new Error("Topik ntfy minimal 8 karakter (huruf/angka/strip).");
+    }
+    const res = await fetch(`https://ntfy.sh/${topic}`, {
+      method: "POST",
+      headers: {
+        Title: `Permintaan Akses Kas Blok D1 (${houseId})`,
+        Priority: "high",
+        Tags: "house,bell",
+        "Content-Type": "text/plain; charset=utf-8"
+      },
+      body: `${residentName} mengajukan akses rumah ${houseId}. Buka aplikasi atau website Kas Blok D1 untuk menyetujui.`
+    });
+    if (!res.ok) {
+      throw new Error(`Gagal mengirim ke ntfy.sh (HTTP ${res.status}).`);
+    }
+  },
+
+  async sendNtfyTest(topicInput) {
+    const topic = NtfyHelper.normalizeTopic(topicInput);
+    if (!NtfyHelper.isValidTopic(topic)) {
+      throw new Error("Topik ntfy minimal 8 karakter (huruf/angka/strip).");
+    }
+    const res = await fetch(`https://ntfy.sh/${topic}`, {
+      method: "POST",
+      headers: {
+        Title: "Uji Notifikasi Kas Blok D1",
+        Priority: "high",
+        Tags: "house,bell",
+        "Content-Type": "text/plain; charset=utf-8"
+      },
+      body: "Notifikasi instan Bendahara aktif! Pesan warga yang mendaftar akan langsung muncul seperti ini."
+    });
+    if (!res.ok) {
+      throw new Error(`Gagal mengirim uji ke ntfy.sh (HTTP ${res.status}).`);
+    }
   },
 
   async cancelMyAccessRequest() {
@@ -943,13 +1050,19 @@ export const TreasuryRepo = {
     requireUser();
     const cleanVer = String(info.latestVersionName || "").trim().slice(0, 24);
     const code = Math.round(Number(info.latestVersionCode) || 0);
-    const url = String(info.downloadUrl || "").trim().slice(0, 300);
+    const rawUrl = String(info.downloadUrl || "").trim();
     const notes = String(info.releaseNotes || "").trim().slice(0, 300);
-    const repo = GithubReleaseHelper.normalizeRepo(info.githubRepo || "").slice(0, 100);
+    let repo = GithubReleaseHelper.normalizeRepo(info.githubRepo || "").slice(0, 100);
+    let url = GithubReleaseHelper.normalizeDirectUrl(rawUrl).slice(0, 300);
 
     if (code < 1 || code > 100000) throw new Error("Kode build harus 1 s/d 100.000.");
     if (!cleanVer) throw new Error("Nama versi wajib diisi.");
     if (url && !url.startsWith("https://")) throw new Error("Tautan unduhan wajib diawali https://.");
+
+    if (GithubReleaseHelper.isGithubReleasePageUrl(url)) {
+      if (!repo) repo = GithubReleaseHelper.normalizeRepo(url).slice(0, 100);
+      url = "";
+    }
 
     await updateDoc(ledgerRef(), {
       appUpdate: {

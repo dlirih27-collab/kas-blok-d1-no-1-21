@@ -449,6 +449,7 @@ button, input, select, textarea { font-family: inherit; }
   font-weight: 500;
   cursor: pointer;
   text-align: left;
+  text-decoration: none;
   transition: background-color 0.14s ease, color 0.14s ease;
 }
 .sidebar-link:hover { background: var(--surface-muted); color: var(--text); }
@@ -612,6 +613,7 @@ button, input, select, textarea { font-family: inherit; }
   font-weight: 500;
   cursor: pointer;
   text-align: left;
+  text-decoration: none;
 }
 .dropdown-item:hover { background: var(--surface-muted); }
 

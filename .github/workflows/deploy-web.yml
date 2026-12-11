@@ -33,6 +33,25 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
+      - name: Configure GitHub repository for 1-click APK download
+        env:
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 -c '
+          import json, os, pathlib
+          p = pathlib.Path("web/firebase-config.js")
+          text = p.read_text(encoding="utf-8")
+          repo = os.environ.get("GH_REPO", "").strip()
+          if repo:
+              text = text.replace(
+                  "export const DEFAULT_GITHUB_REPO = \"\";",
+                  f"export const DEFAULT_GITHUB_REPO = {json.dumps(repo)};",
+                  1,
+              )
+              p.write_text(text, encoding="utf-8")
+          '
+          touch web/.nojekyll
+
       - name: Upload web folder artifact
         uses: actions/upload-pages-artifact@v3
         with:

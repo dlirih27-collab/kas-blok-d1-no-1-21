@@ -14,7 +14,10 @@ export const FIREBASE_CONFIG = {
 export const FIRESTORE_DATABASE_ID =
   "ai-studio-android-kasblokd-dd1c5a8a-992c-4d06-a3bf-148bf97a2be1";
 
-export const WEB_APP_VERSION = "1.7";
+export const WEB_APP_VERSION = "1.8";
 
 // Opsional: isi "pemilik/nama-repo" GitHub Anda sebagai fallback tombol Unduh APK Android
 export const DEFAULT_GITHUB_REPO = "";
+
+// Opsional: isi URL unduhan langsung file .apk (mis. Google Drive / GitHub /releases/latest/download/Kas-Blok-D1-latest.apk)
+export const DEFAULT_APK_DOWNLOAD_URL = "";

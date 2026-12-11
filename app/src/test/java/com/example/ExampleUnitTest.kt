@@ -14,6 +14,7 @@ import com.example.data.SpreadsheetMigrationParser
 import com.example.data.SpreadsheetParseException
 import com.example.data.TransactionType
 import com.example.data.YearlyLedgerSummary
+import com.example.util.AccessRequestNotifier
 import com.example.util.CurrencyFormat
 import com.example.util.DuesReminderScheduler
 import java.util.Calendar
@@ -119,6 +120,75 @@ class ExampleUnitTest {
     assertEquals(8L, config.parsedAppUpdate().latestVersionCode)
     assertEquals("warga/kas-blok-d1", GithubReleaseChecker.normalizeRepo(newer.githubRepo))
     assertEquals("warga/kas-blok-d1", config.parsedAppUpdate().githubRepo)
+  }
+
+  @Test
+  fun githubReleaseChecker_prefersDirectApkUrlOverReleaseHtmlPage() {
+    assertTrue(GithubReleaseChecker.isGithubReleasePageUrl("https://github.com/warga/kas-blok-d1/releases/latest"))
+    assertTrue(GithubReleaseChecker.isGithubReleasePageUrl("https://github.com/warga/kas-blok-d1/releases"))
+    assertTrue(GithubReleaseChecker.isGithubReleasePageUrl("https://github.com/warga/kas-blok-d1/releases/tag/v1.7-b1"))
+    assertFalse(GithubReleaseChecker.isDirectApkUrl("https://github.com/warga/kas-blok-d1/releases/latest"))
+
+    val directAsset = "https://github.com/warga/kas-blok-d1/releases/download/v1.7-b2/Kas-Blok-D1-v1.7.apk"
+    assertTrue(GithubReleaseChecker.isDirectApkUrl(directAsset))
+    assertTrue(
+      GithubReleaseChecker.isDirectApkUrl(
+        "https://github.com/warga/kas-blok-d1/releases/latest/download/Kas-Blok-D1-latest.apk"
+      )
+    )
+    assertEquals(
+      "https://drive.google.com/uc?export=download&id=1AbCdEfGhIj",
+      GithubReleaseChecker.normalizeDirectUrl("https://drive.google.com/file/d/1AbCdEfGhIj/view?usp=sharing"),
+    )
+
+    val parsed =
+      GithubReleaseChecker.parseReleaseJson(
+        """
+        {
+          "tag_name": "v1.7-b2",
+          "html_url": "https://github.com/warga/kas-blok-d1/releases/tag/v1.7-b2",
+          "body": "[kas-version-code:8] [kas-ci-build:2]",
+          "assets": [
+            { "name": "Kas-Blok-D1-latest.apk", "browser_download_url": "https://github.com/warga/kas-blok-d1/releases/download/v1.7-b2/Kas-Blok-D1-latest.apk" },
+            { "name": "Kas-Blok-D1-v1.7.apk", "browser_download_url": "$directAsset" }
+          ]
+        }
+        """.trimIndent(),
+        "warga/kas-blok-d1",
+      )
+    assertEquals(directAsset, parsed.apkDownloadUrl)
+
+    val cloudWithReleaseHtml =
+      AppUpdateInfo(
+        latestVersionCode = 8L,
+        latestVersionName = "1.7",
+        downloadUrl = "https://github.com/warga/kas-blok-d1/releases/latest",
+        githubRepo = "warga/kas-blok-d1",
+      )
+    val mergedWithApi =
+      GithubReleaseChecker.mergeUpdateSources(
+        cloudInfo = cloudWithReleaseHtml,
+        githubRelease = parsed,
+        installedVersionCode = 8,
+        installedVersionName = "1.7",
+        installedCiBuild = 1,
+        buildConfigRepo = "",
+      )
+    assertEquals(directAsset, mergedWithApi.downloadUrl)
+
+    val mergedWithoutApi =
+      GithubReleaseChecker.mergeUpdateSources(
+        cloudInfo = cloudWithReleaseHtml,
+        githubRelease = null,
+        installedVersionCode = 8,
+        installedVersionName = "1.7",
+        installedCiBuild = 1,
+        buildConfigRepo = "",
+      )
+    assertEquals(
+      "https://github.com/warga/kas-blok-d1/releases/latest/download/Kas-Blok-D1-v1.7.apk",
+      mergedWithoutApi.downloadUrl,
+    )
   }
 
   @Test
@@ -498,5 +568,20 @@ class ExampleUnitTest {
     assertEquals("Arif / Tante Saroh", bundle.residents["D1-20"])
     assertEquals("Irfan (Om Scoopy Merah)", bundle.residents["D1-19"])
     assertEquals("Rey (Ayah Rey)", bundle.residents["D1-12"])
+  }
+
+  @Test
+  fun accessRequestNotifier_validatesAndNormalizesNtfyTopics() {
+    assertEquals(
+      "kas-blok-d1-rahasia1",
+      AccessRequestNotifier.normalizeNtfyTopic("  https://ntfy.sh/kas-blok-d1-rahasia1/ "),
+    )
+    assertTrue(AccessRequestNotifier.isValidNtfyTopic("kas-blok-d1-rahasia1"))
+    assertFalse(AccessRequestNotifier.isValidNtfyTopic("short"))
+    assertFalse(AccessRequestNotifier.isValidNtfyTopic("ada spasi tidak valid"))
+
+    val generated = AccessRequestNotifier.generateDefaultTopic()
+    assertTrue(generated.startsWith("kas-blok-d1-"))
+    assertTrue(AccessRequestNotifier.isValidNtfyTopic(generated))
   }
 }

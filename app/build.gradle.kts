@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.kasblokd1.wqvnkm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 8
-    versionName = "1.7"
+    versionCode = 9
+    versionName = "1.8"
 
     val ciGithubRepo = (System.getenv("GITHUB_REPOSITORY") ?: "").replace("\"", "").trim()
     val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0

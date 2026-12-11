@@ -66,6 +66,7 @@ import com.example.ui.components.CompactAppHeader
 import com.example.ui.components.PeriodPickerBottomSheet
 import com.example.ui.components.SpreadsheetMigrationDialog
 import com.example.ui.theme.ThemeMode
+import com.example.util.AccessRequestNotifier
 import com.example.util.ReportGenerator
 import com.example.viewmodel.TreasuryViewModel
 import kotlinx.coroutines.launch
@@ -94,6 +95,7 @@ private val navItems =
 fun MainBankingShell(
   viewModel: TreasuryViewModel,
   themeMode: ThemeMode = ThemeMode.SYSTEM,
+  openApprovalsTrigger: Int = 0,
   onThemeModeChange: (ThemeMode) -> Unit = {},
 ) {
   val context = LocalContext.current
@@ -105,6 +107,7 @@ fun MainBankingShell(
   val hasLedgerAccess by viewModel.hasLedgerAccess.collectAsStateWithLifecycle()
   val myAccessRequest by viewModel.myAccessRequestState.collectAsStateWithLifecycle()
   val pendingAccessRequests by viewModel.pendingAccessRequestsState.collectAsStateWithLifecycle()
+  val notificationSettings by viewModel.notificationSettingsState.collectAsStateWithLifecycle()
   val sessionRole by viewModel.sessionRole.collectAsStateWithLifecycle()
   val ledgerState by viewModel.ledgerState.collectAsStateWithLifecycle()
   val yearSummaryState by viewModel.yearSummaryState.collectAsStateWithLifecycle()
@@ -132,6 +135,7 @@ fun MainBankingShell(
   }
 
   val handleGoogleSignOut: () -> Unit = {
+    AccessRequestNotifier.clearTreasurerSession(context)
     signOutGoogle(credentialManager = credentialManager, scope = scope)
   }
 
@@ -215,6 +219,16 @@ fun MainBankingShell(
   val isTreasurer = ledgerConfig.isUserAuthorizedTreasurer(viewModel.currentUserId, viewModel.currentUserEmail)
   val ownedHouseId = ledgerConfig.ownedHouseIdFor(viewModel.currentUserId)
 
+  LaunchedEffect(isTreasurer) {
+    AccessRequestNotifier.setTreasurerSessionActive(context, isTreasurer)
+  }
+
+  LaunchedEffect(isTreasurer, pendingAccessRequests) {
+    if (isTreasurer) {
+      AccessRequestNotifier.notifyIfNewPending(context, pendingAccessRequests)
+    }
+  }
+
   LaunchedEffect(isTreasurer, ownedHouseId, ledgerConfig.residents) {
     if (!isTreasurer && ownedHouseId == null) {
       viewModel.bootstrap()
@@ -260,7 +274,18 @@ fun MainBankingShell(
   var balanceHidden by remember { mutableStateOf(false) }
   var updateBannerDismissed by remember { mutableStateOf(false) }
   var showSpreadsheetMigrationDialog by remember { mutableStateOf(false) }
+  var handledApprovalsTrigger by remember { mutableIntStateOf(0) }
+  var openApprovalsDialogTrigger by remember { mutableIntStateOf(0) }
   BackHandler(enabled = activeTab != 0) { activeTab = 0 }
+
+  LaunchedEffect(openApprovalsTrigger, sessionRole) {
+    if (openApprovalsTrigger > handledApprovalsTrigger && sessionRole is SessionRole.Bendahara) {
+      handledApprovalsTrigger = openApprovalsTrigger
+      reportsSubTab = 1
+      activeTab = 3
+      openApprovalsDialogTrigger++
+    }
+  }
 
   LaunchedEffect(sessionRole, ledgerConfig.appUpdate) {
     if (sessionRole is SessionRole.Bendahara) {
@@ -572,9 +597,14 @@ fun MainBankingShell(
                   themeMode = themeMode,
                   onThemeModeChange = onThemeModeChange,
                   onMonthSelect = viewModel::selectMonth,
+                  notificationSettings = notificationSettings,
+                  openApprovalsTrigger = openApprovalsDialogTrigger,
+                  onSaveNotificationSettings = viewModel::updateNotificationSettings,
+                  onTestNtfyNotification = viewModel::sendTestNtfyNotification,
                   onDeleteAccount = { onDone ->
                     viewModel.deleteMyAccount { res ->
                       if (res.isSuccess) {
+                        AccessRequestNotifier.clearTreasurerSession(context)
                         signOutGoogle(credentialManager = credentialManager, scope = scope)
                       }
                       onDone(res)

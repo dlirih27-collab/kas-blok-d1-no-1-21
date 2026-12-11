@@ -3,6 +3,8 @@ import {
   CurrencyFormat,
   escapeHtml,
   formatShortDate,
+  GithubReleaseHelper,
+  NtfyHelper,
   PhoneFormat
 } from "./directory.js";
 import { icon } from "./icons.js";
@@ -151,7 +153,8 @@ export function renderInstallAppModal({
   isIos,
   apkUrl,
   apkVersionLabel,
-  releasePageUrl
+  releasePageUrl,
+  isDirectFile
 }) {
   const pwaStatusText = isStandalone
     ? "Aplikasi web sudah terpasang dan berjalan dalam mode layar penuh."
@@ -161,10 +164,11 @@ export function renderInstallAppModal({
         ? "Di Safari iPhone/iPad: ketuk tombol Bagikan, lalu pilih 'Tambah ke Layar Utama'."
         : "Buka menu browser lalu pilih 'Instal Aplikasi' atau 'Tambahkan ke Layar Utama'.";
 
+  const dlFilename = `Kas-Blok-D1-${String(apkVersionLabel || "latest").replace(/[^A-Za-z0-9._-]/g, "")}.apk`;
   const apkBtnHtml = apkUrl
     ? `
-      <a href="${escapeHtml(apkUrl)}" target="_blank" rel="noopener" class="btn btn-success btn-block">
-        ${icon("download", "", 16)} Unduh APK Android (${escapeHtml(apkVersionLabel || "")})
+      <a href="${escapeHtml(apkUrl)}" ${isDirectFile ? `download="${escapeHtml(dlFilename)}" rel="noopener"` : `target="_blank" rel="noopener"`} class="btn btn-success btn-block">
+        ${icon("download", "", 16)} Unduh Langsung APK (${escapeHtml(apkVersionLabel || "")})
       </a>
     `
     : releasePageUrl
@@ -175,7 +179,7 @@ export function renderInstallAppModal({
       `
       : `
         <div class="info-banner">
-          Tautan APK Android belum diatur oleh Bendahara. Gunakan tombol <strong>Pasang Aplikasi Web (PWA)</strong> di atas agar aplikasi tampil di Layar Utama.
+          Tautan APK Android belum diatur oleh Bendahara. Buka menu <strong>Pengaturan → Pengaturan Link APK & Rilis</strong> (Bendahara) atau pasang <strong>Aplikasi Web (PWA)</strong> di atas.
         </div>
       `;
 
@@ -721,6 +725,9 @@ export function renderSimpleTreasurerModals(type, ctx) {
   }
   if (type === "app-update") {
     const up = ctx.ledgerConfig?.appUpdate || {};
+    const editableDownloadUrl = GithubReleaseHelper.isGithubReleasePageUrl(up.downloadUrl || "")
+      ? ""
+      : up.downloadUrl || "";
     return `
       <div class="modal-card">
         <div class="modal-head">
@@ -728,21 +735,24 @@ export function renderSimpleTreasurerModals(type, ctx) {
           <button type="button" class="icon-btn-sm" data-action="close-modal">${icon("x", "", 16)}</button>
         </div>
         <form id="appUpdateForm" class="stack-12">
+          <div class="info-banner">
+            Agar warga bisa langsung mengunduh file <strong>.apk dalam 1 klik</strong> (tanpa masuk ke halaman rilis): tempel link langsung file <code>.apk</code> di kolom URL, <strong>atau</strong> isi Repo GitHub publik lalu kosongkan kolom URL.
+          </div>
           <label class="field-group">
-            <span class="field-label">Versi Terbaru (mis. 1.7)</span>
-            <input type="text" name="latestVersionName" class="input" required maxlength="24" value="${escapeHtml(up.latestVersionName || "1.7")}" />
+            <span class="field-label">Versi Terbaru (mis. 1.8)</span>
+            <input type="text" name="latestVersionName" class="input" required maxlength="24" value="${escapeHtml(up.latestVersionName || "1.8")}" />
           </label>
           <label class="field-group">
-            <span class="field-label">Kode Build (mis. 8)</span>
-            <input type="number" name="latestVersionCode" class="input" required min="1" max="100000" value="${Number(up.latestVersionCode || 8)}" />
+            <span class="field-label">Kode Build (mis. 9)</span>
+            <input type="number" name="latestVersionCode" class="input" required min="1" max="100000" value="${Number(up.latestVersionCode || 9)}" />
           </label>
           <label class="field-group">
-            <span class="field-label">Repo GitHub (pemilik/nama-repo, Opsional)</span>
-            <input type="text" name="githubRepo" class="input" maxlength="100" value="${escapeHtml(up.githubRepo || "")}" placeholder="mis. warga/kas-blok-d1" />
+            <span class="field-label">Repo GitHub Publik (pemilik/nama-repo, Opsional)</span>
+            <input type="text" name="githubRepo" class="input" maxlength="100" value="${escapeHtml(up.githubRepo || "")}" placeholder="mis. namauser/kas-blok-d1" />
           </label>
           <label class="field-group">
-            <span class="field-label">URL Unduhan Langsung APK (https://..., Opsional)</span>
-            <input type="url" name="downloadUrl" class="input" maxlength="300" value="${escapeHtml(up.downloadUrl || "")}" placeholder="https://..." />
+            <span class="field-label">URL Unduhan Langsung File APK (.apk / Google Drive)</span>
+            <input type="url" name="downloadUrl" class="input" maxlength="300" value="${escapeHtml(editableDownloadUrl)}" placeholder="https://.../Kas-Blok-D1-latest.apk" />
           </label>
           <label class="field-group">
             <span class="field-label">Catatan Rilis</span>
@@ -753,6 +763,72 @@ export function renderSimpleTreasurerModals(type, ctx) {
             <button type="submit" class="btn btn-primary">Simpan</button>
           </div>
         </form>
+      </div>
+    `;
+  }
+  if (type === "ntfy-settings") {
+    const cfg = ctx.notificationSettings || {};
+    const topic = cfg.ntfyTopic || NtfyHelper.generateDefaultTopic();
+    const browserSupported = typeof Notification !== "undefined";
+    const browserPerm = browserSupported ? Notification.permission : "unsupported";
+    const browserLabel = !browserSupported
+      ? "Browser tidak mendukung notifikasi"
+      : browserPerm === "granted"
+        ? "Notifikasi Browser aktif"
+        : browserPerm === "denied"
+          ? "Diblokir — izinkan lewat ikon gembok di address bar browser"
+          : "Notifikasi Browser belum diizinkan";
+    return `
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3>Notifikasi Persetujuan Warga</h3>
+          <button type="button" class="icon-btn-sm" data-action="close-modal" aria-label="Tutup">${icon("x", "", 16)}</button>
+        </div>
+        <div class="stack-12">
+          <div class="kv-box">
+            <div>
+              <span>Notifikasi Saat Website Dibuka</span>
+              <strong>${escapeHtml(browserLabel)}</strong>
+            </div>
+            ${
+              browserSupported && browserPerm !== "granted"
+                ? `<div style="margin-top:8px"><button type="button" class="btn btn-outline btn-sm" data-action="request-browser-notif">${icon("bell", "", 14)} Aktifkan Notifikasi Browser</button></div>`
+                : ""
+            }
+          </div>
+
+          <form id="ntfySettingsForm" class="stack-12 section-divider">
+            <label class="checkbox-row">
+              <input type="checkbox" name="ntfyEnabled" ${cfg.ntfyEnabled ? "checked" : ""} />
+              <span>Aktifkan notifikasi instan <strong>ntfy</strong> (1-2 detik ke HP Bendahara)</span>
+            </label>
+
+            <label class="field-group">
+              <span class="field-label">Nama Topik Rahasia ntfy</span>
+              <input type="text" name="ntfyTopic" id="ntfyTopicInput" class="input" maxlength="64" value="${escapeHtml(topic)}" placeholder="kas-blok-d1-xxxxxxxxxxxx" />
+              <span class="muted-xs">8-64 karakter (huruf, angka, '-' atau '_'). Jangan bagikan nama topik ke warga.</span>
+            </label>
+
+            <div class="row-gap-8 flex-wrap">
+              <button type="button" class="btn btn-outline btn-xs" data-action="gen-ntfy-topic">Buat Acak</button>
+              <button type="button" class="btn btn-outline btn-xs" data-action="copy-ntfy-topic">${icon("copy", "", 13)} Salin Topik</button>
+              <button type="button" class="btn btn-outline btn-xs" data-action="open-ntfy-link">Buka ntfy.sh</button>
+              <button type="button" class="btn btn-outline btn-xs" data-action="test-ntfy">${icon("bell", "", 13)} Uji Kirim</button>
+            </div>
+
+            <div class="info-banner">
+              <strong>Cara cepat di HP Bendahara:</strong><br/>
+              1. Pasang aplikasi <strong>ntfy</strong> (Play Store / App Store) atau buka ntfy.sh.<br/>
+              2. Tekan <strong>+</strong> (Subscribe) lalu tempel Nama Topik di atas.<br/>
+              3. Centang aktifkan ntfy di atas lalu klik <strong>Simpan</strong>.
+            </div>
+
+            <div class="modal-actions">
+              <button type="button" class="btn btn-outline" data-action="close-modal">Tutup</button>
+              <button type="submit" class="btn btn-primary">Simpan</button>
+            </div>
+          </form>
+        </div>
       </div>
     `;
   }

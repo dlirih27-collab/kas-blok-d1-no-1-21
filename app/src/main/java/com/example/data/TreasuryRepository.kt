@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import com.example.R
+import com.example.util.AccessRequestNotifier
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -61,6 +62,8 @@ class TreasuryRepository(
   private fun accessRequestsCollection() = db.collection("accessRequests")
 
   private fun accessRequestRef(uid: String) = accessRequestsCollection().document(uid)
+
+  private fun notificationMetaRef() = db.collection("appMeta").document("notifications")
 
   suspend fun checkOrBootstrapLedgerAccess(): Result<AccessCheckResult> {
     val path = ledgerRef.path
@@ -195,6 +198,86 @@ class TreasuryRepository(
           )
         )
         .await()
+      runCatching {
+        val notifCfg = fetchNotificationSettingsOnce()
+        if (notifCfg.ntfyEnabled && AccessRequestNotifier.isValidNtfyTopic(notifCfg.ntfyTopic)) {
+          AccessRequestNotifier.sendNtfyNotification(notifCfg.ntfyTopic, houseId, cleanName)
+        }
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, ref.path)
+      Result.failure(e)
+    }
+  }
+
+  fun observeNotificationSettings(): Flow<NotificationSettings> = flow {
+    val uid = requireUserId()
+    val ref = notificationMetaRef()
+    emitAll(
+      ref
+        .snapshots()
+        .map { snap ->
+          if (!snap.exists()) {
+            NotificationSettings()
+          } else {
+            NotificationSettings(
+              ntfyEnabled = snap.getBoolean("ntfyEnabled") ?: false,
+              ntfyTopic = snap.getString("ntfyTopic").orEmpty(),
+              updatedBy = snap.getString("updatedBy").orEmpty(),
+            )
+          }
+        }
+        .catch { error ->
+          val root = unwrapFirestoreError(error) ?: throw error
+          if (auth.currentUser?.uid == uid) {
+            handleFirestoreError(root, OperationType.GET, ref.path)
+          }
+          emit(NotificationSettings())
+        }
+    )
+  }
+
+  suspend fun fetchNotificationSettingsOnce(): NotificationSettings {
+    return try {
+      val snap = notificationMetaRef().get().await()
+      if (!snap.exists()) {
+        NotificationSettings()
+      } else {
+        NotificationSettings(
+          ntfyEnabled = snap.getBoolean("ntfyEnabled") ?: false,
+          ntfyTopic = snap.getString("ntfyTopic").orEmpty(),
+          updatedBy = snap.getString("updatedBy").orEmpty(),
+        )
+      }
+    } catch (_: Exception) {
+      NotificationSettings()
+    }
+  }
+
+  suspend fun updateNotificationSettings(enabled: Boolean, rawTopic: String): Result<Unit> {
+    val ref = notificationMetaRef()
+    return try {
+      val uid = requireUserId()
+      val cleanTopic = AccessRequestNotifier.normalizeNtfyTopic(rawTopic)
+      if (enabled || cleanTopic.isNotEmpty()) {
+        require(AccessRequestNotifier.isValidNtfyTopic(cleanTopic)) {
+          "Topik ntfy wajib 8–64 karakter (huruf, angka, '-' atau '_')."
+        }
+      }
+      val existing = ref.get().await()
+      val createdAt = existing.getTimestamp("createdAt")
+      val payload =
+        mapOf(
+          "ntfyEnabled" to enabled,
+          "ntfyTopic" to cleanTopic,
+          "updatedBy" to uid,
+          "createdAt" to (createdAt ?: FieldValue.serverTimestamp()),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      ref.set(payload).await()
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e

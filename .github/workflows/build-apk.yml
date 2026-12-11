@@ -64,9 +64,9 @@ jobs:
           fi
 
           APP_VER=$(grep 'versionName' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-          [ -n "$APP_VER" ] || APP_VER="1.7"
+          [ -n "$APP_VER" ] || APP_VER="1.8"
           APP_VCODE=$(grep 'versionCode' app/build.gradle.kts | head -n 1 | grep -oE '[0-9]+' | head -n 1)
-          [ -n "$APP_VCODE" ] || APP_VCODE="8"
+          [ -n "$APP_VCODE" ] || APP_VCODE="9"
           echo "APP_VERSION_NAME=$APP_VER" >> "$GITHUB_ENV"
           echo "APP_VERSION_CODE=$APP_VCODE" >> "$GITHUB_ENV"
 
@@ -93,7 +93,8 @@ jobs:
           gradle :app:assembleDebug --no-daemon --stacktrace
           mkdir -p release-apk
           cp app/build/outputs/apk/debug/app-debug.apk "release-apk/Kas-Blok-D1-v${{ env.APP_VERSION_NAME }}.apk"
-          ls -lh "release-apk/Kas-Blok-D1-v${{ env.APP_VERSION_NAME }}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "release-apk/Kas-Blok-D1-latest.apk"
+          ls -lh release-apk/*.apk
 
       - name: Publish Gratis APK to GitHub Releases
         env:
@@ -105,8 +106,8 @@ jobs:
 
           [kas-version-code:${{ env.APP_VERSION_CODE }}] [kas-ci-build:${{ github.run_number }}]
 
-          **Cara Mengunduh & Update Gratis:**
-          1. Di aplikasi **Kas Blok D1** di HP warga, banner **Update Gratis** muncul otomatis—cukup ketuk **Unduh Langsung APK**.
+          **Cara Mengunduh & Update Gratis (1 Klik Langsung):**
+          1. Di aplikasi **Kas Blok D1** atau Website, ketuk **Unduh APK** untuk langsung mengunduh file `.apk`.
           2. Atau ketuk file **\`Kas-Blok-D1-v${{ env.APP_VERSION_NAME }}.apk\`** di bagian *Assets* di bawah ini lalu pilih **Install / Update** (tanpa menghapus data kas & akun Google).
 
           **Sidik Jari Signing APK (untuk Google Sign-In di Firebase):**
@@ -115,9 +116,14 @@ jobs:
           sed -i 's/^          //' release-apk/notes.md
 
           if gh release view "$TAG_NAME" > /dev/null 2>&1; then
-            gh release upload "$TAG_NAME" "release-apk/Kas-Blok-D1-v${{ env.APP_VERSION_NAME }}.apk" --clobber
+            gh release upload "$TAG_NAME" \
+              "release-apk/Kas-Blok-D1-v${{ env.APP_VERSION_NAME }}.apk" \
+              "release-apk/Kas-Blok-D1-latest.apk" \
+              --clobber
           else
-            gh release create "$TAG_NAME" "release-apk/Kas-Blok-D1-v${{ env.APP_VERSION_NAME }}.apk" \
+            gh release create "$TAG_NAME" \
+              "release-apk/Kas-Blok-D1-v${{ env.APP_VERSION_NAME }}.apk" \
+              "release-apk/Kas-Blok-D1-latest.apk" \
               --title "Kas Blok D1 $TAG_NAME" \
               --notes-file release-apk/notes.md \
               --latest

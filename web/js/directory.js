@@ -293,6 +293,60 @@ export const GithubReleaseHelper = {
     return valid.test(owner) && valid.test(repo) ? `${owner}/${repo}` : "";
   },
 
+  isGithubReleasePageUrl(rawUrl) {
+    const clean = String(rawUrl || "").trim();
+    if (!clean) return false;
+    return /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/releases(\/latest|\/tag\/[^/?#]+)?\/?(\?.*)?(#.*)?$/i.test(
+      clean
+    );
+  },
+
+  normalizeDirectUrl(rawUrl) {
+    const clean = String(rawUrl || "").trim();
+    if (!clean) return "";
+    const driveFileMatch = clean.match(
+      /^https:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)(?:\/.*)?$/i
+    );
+    if (driveFileMatch) {
+      return `https://drive.google.com/uc?export=download&id=${driveFileMatch[1]}`;
+    }
+    const driveOpenMatch = clean.match(
+      /^https:\/\/drive\.google\.com\/open\?(?:.*&)?id=([A-Za-z0-9_-]+)(?:&.*)?$/i
+    );
+    if (driveOpenMatch) {
+      return `https://drive.google.com/uc?export=download&id=${driveOpenMatch[1]}`;
+    }
+    return clean;
+  },
+
+  isDirectApkUrl(rawUrl) {
+    const clean = String(rawUrl || "").trim();
+    if (!clean.startsWith("https://")) return false;
+    if (/^https:\/\/play\.google\.com\//i.test(clean)) return false;
+    if (this.isGithubReleasePageUrl(clean)) return false;
+    return true;
+  },
+
+  isDirectFileAssetUrl(rawUrl) {
+    const clean = String(rawUrl || "").trim().toLowerCase();
+    return (
+      clean.startsWith("https://") &&
+      (/\.apk($|\?)/.test(clean) || clean.includes("/releases/download/") || clean.includes("/releases/latest/download/"))
+    );
+  },
+
+  buildLatestDownloadFallback(repoInput, versionName = "") {
+    const repo = this.normalizeRepo(repoInput);
+    if (!repo) return "";
+    const cleanVer = String(versionName || "")
+      .trim()
+      .replace(/^v/i, "")
+      .split(/\s+/)[0];
+    return cleanVer
+      ? `https://github.com/${repo}/releases/latest/download/Kas-Blok-D1-v${cleanVer}.apk`
+      : `https://github.com/${repo}/releases/latest/download/Kas-Blok-D1-latest.apk`;
+  },
+
   resolveEffectiveRepo(appUpdate, fallbackRepo = "") {
     const fromField = this.normalizeRepo(appUpdate?.githubRepo);
     if (fromField) return fromField;
@@ -310,11 +364,18 @@ export const GithubReleaseHelper = {
     if (!res.ok) return null;
     const data = await res.json();
     const assets = Array.isArray(data.assets) ? data.assets : [];
-    const apkAsset = assets.find(
-      (a) =>
-        String(a?.name || "").toLowerCase().endsWith(".apk") &&
-        String(a?.browser_download_url || "").startsWith("https://")
-    );
+    const apkAsset =
+      assets.find(
+        (a) =>
+          String(a?.name || "").toLowerCase().endsWith(".apk") &&
+          !String(a?.name || "").toLowerCase().endsWith("-latest.apk") &&
+          String(a?.browser_download_url || "").startsWith("https://")
+      ) ||
+      assets.find(
+        (a) =>
+          String(a?.name || "").toLowerCase().endsWith(".apk") &&
+          String(a?.browser_download_url || "").startsWith("https://")
+      );
     return {
       repo,
       tagName: data.tag_name || "",
@@ -368,3 +429,26 @@ export function formatHouseMonogram(houseId) {
   const parts = String(houseId || "").split("-");
   return parts[1] || String(houseId || "").slice(0, 2);
 }
+
+export const NtfyHelper = {
+  normalizeTopic(raw) {
+    return String(raw || "")
+      .trim()
+      .replace(/^https?:\/\/ntfy\.sh\//i, "")
+      .replace(/^\/+|\/+$/g, "")
+      .slice(0, 64);
+  },
+
+  isValidTopic(topic) {
+    return /^[A-Za-z0-9_-]{8,64}$/.test(String(topic || "").trim());
+  },
+
+  generateDefaultTopic() {
+    const hex =
+      typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID().replace(/-/g, "").slice(0, 12)
+        : `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 10)}`.slice(0, 12);
+    return `kas-blok-d1-${hex}`;
+  }
+};
+
