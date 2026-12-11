@@ -1,0 +1,658 @@
+import {
+  BlokD1Directory,
+  CurrencyFormat,
+  escapeHtml,
+  formatShortDate,
+  PhoneFormat
+} from "./directory.js";
+import { isHousePaidInYear } from "./repository.js";
+
+export function renderPeriodPickerModal(selectedYear, selectedMonth) {
+  const years = [2024, 2025, 2026, 2027, 2028];
+  const yearsHtml = years
+    .map(
+      (yr) => `
+      <button type="button" class="chip ${yr === selectedYear ? "is-active" : ""}" data-action="modal-pick-year" data-year="${yr}">
+        ${yr}
+      </button>
+    `
+    )
+    .join("");
+
+  const monthsHtml = BlokD1Directory.monthNamesShort
+    .map((mName, idx) => {
+      const mNum = idx + 1;
+      return `
+        <button type="button" class="month-tile ${mNum === selectedMonth ? "is-active" : ""}" data-action="modal-pick-month" data-month="${mNum}">
+          ${mName}
+        </button>
+      `;
+    })
+    .join("");
+
+  return `
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Pilih Periode Buku Kas</h3>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+      </div>
+      <div class="field-group">
+        <div class="field-label">Tahun</div>
+        <div class="chip-row">${yearsHtml}</div>
+      </div>
+      <div class="field-group">
+        <div class="field-label">Bulan</div>
+        <div class="month-grid">${monthsHtml}</div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderInstallAppModal({
+  canPromptPwa,
+  isStandalone,
+  isIos,
+  apkUrl,
+  apkVersionLabel,
+  releasePageUrl
+}) {
+  const pwaStatusText = isStandalone
+    ? "Aplikasi web sudah terpasang dan berjalan dalam mode layar penuh."
+    : canPromptPwa
+      ? "Browser Anda mendukung pemasangan langsung 1-ketuk ke Layar Utama (Android, iPhone, Desktop)."
+      : isIos
+        ? "Di Safari iPhone/iPad: ketuk tombol Bagikan (ikon kotak panah atas), lalu pilih 'Tambah ke Layar Utama'."
+        : "Buka menu browser (⋮) lalu pilih 'Instal Aplikasi' atau 'Tambahkan ke Layar Utama' untuk memasang aplikasi web ini.";
+
+  const apkBtnHtml = apkUrl
+    ? `
+      <a href="${escapeHtml(apkUrl)}" target="_blank" rel="noopener" class="btn btn-emerald btn-block">
+        ⬇ Unduh & Instal Aplikasi Android (.APK ${escapeHtml(apkVersionLabel || "")})
+      </a>
+    `
+    : releasePageUrl
+      ? `
+        <a href="${escapeHtml(releasePageUrl)}" target="_blank" rel="noopener" class="btn btn-outline btn-block">
+          Buka Halaman Rilis GitHub (.APK)
+        </a>
+      `
+      : `
+        <div class="info-banner">
+          Link file APK Android belum diatur oleh Bendahara. Gunakan tombol <strong>Pasang Aplikasi Web (PWA)</strong> di atas agar aplikasi langsung tampil di Layar Utama HP seperti aplikasi asli!
+        </div>
+      `;
+
+  return `
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="row-gap-10">
+          <img src="./assets/logo_blok_d1.png" alt="Logo" class="avatar-38" />
+          <div>
+            <h3>Instal Aplikasi Kas Blok D1</h3>
+            <div class="muted-sub">Satu data server real-time Web & Android</div>
+          </div>
+        </div>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+      </div>
+
+      <div class="install-option-box">
+        <div class="install-badge is-gold">1. Aplikasi Web (PWA · Tanpa Play Store)</div>
+        <p class="body-muted">${pwaStatusText}</p>
+        ${
+          isStandalone
+            ? `<button type="button" class="btn btn-emerald btn-block" disabled>✓ Sudah Terpasang di Perangkat Ini</button>`
+            : canPromptPwa
+              ? `<button type="button" class="btn btn-gold btn-block" data-action="trigger-pwa-install">📲 Pasang Aplikasi Sekarang</button>`
+              : `<button type="button" class="btn btn-primary btn-block" data-action="trigger-pwa-install">📲 Panduan Pasang ke Layar Utama</button>`
+        }
+      </div>
+
+      <div class="install-option-box">
+        <div class="install-badge is-emerald">2. Aplikasi Android Native (.APK)</div>
+        <p class="body-muted">Cocok untuk HP Android jika ingin aplikasi Android lengkap dengan pengingat iuran lokal & ekspor PDF bawaan.</p>
+        ${apkBtnHtml}
+      </div>
+    </div>
+  `;
+}
+
+export function renderPrivacyPolicyModal() {
+  return `
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Kebijakan Privasi Kas Blok D1</h3>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+      </div>
+      <div class="stack-10 body-muted">
+        <p><strong>1. Data Akun Google:</strong> Digunakan untuk verifikasi warga Blok D1 No. 1–21 dan otorisasi Bendahara agar hanya penghuni terdaftar yang dapat melihat buku kas.</p>
+        <p><strong>2. Data Kas & Direktori:</strong> Nama penghuni, nomor rumah, nomor WhatsApp, catatan iuran, mutasi kas, serta foto struk/QRIS tersimpan terenkripsi di Google Cloud Firestore milik pengurus Blok D1.</p>
+        <p><strong>3. Kerahasiaan:</strong> Data tidak dijual atau dibagikan ke pihak ketiga di luar warga Blok D1.</p>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-primary" data-action="close-modal">Mengerti</button>
+      </div>
+    </div>
+  `;
+}
+
+export function renderTransactionFormModal({ existingTx, selectedMonth, selectedYear }) {
+  const isEdit = Boolean(existingTx);
+  const type = existingTx?.type || "EXPENSE";
+  const cats =
+    type === "OTHER_INCOME" ? BlokD1Directory.otherIncomeCategories : BlokD1Directory.expenseCategories;
+  const currentCat = existingTx?.category || cats[0];
+  const monthName = BlokD1Directory.monthNamesFull[selectedMonth - 1];
+
+  const catOptions = cats
+    .map(
+      (c) => `
+      <button type="button" class="chip ${c === currentCat ? "is-active" : ""}" data-action="tx-pick-cat" data-cat="${escapeHtml(c)}">
+        ${escapeHtml(c)}
+      </button>
+    `
+    )
+    .join("");
+
+  return `
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>${isEdit ? "Edit Transaksi Kas" : `Catat Kas · ${monthName} ${selectedYear}`}</h3>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+      </div>
+      <form id="txForm" class="stack-12">
+        <input type="hidden" name="txId" value="${escapeHtml(existingTx?.txId || "")}" />
+        <input type="hidden" name="type" id="txTypeInput" value="${escapeHtml(type)}" />
+        <input type="hidden" name="category" id="txCatInput" value="${escapeHtml(currentCat)}" />
+
+        ${
+          !isEdit
+            ? `
+          <div class="field-group">
+            <div class="field-label">Jenis Transaksi</div>
+            <div class="segmented-2">
+              <button type="button" class="seg-btn ${type === "EXPENSE" ? "is-active" : ""}" data-action="tx-pick-type" data-type="EXPENSE">Pengeluaran</button>
+              <button type="button" class="seg-btn ${type === "OTHER_INCOME" ? "is-active" : ""}" data-action="tx-pick-type" data-type="OTHER_INCOME">Pemasukan Lain</button>
+            </div>
+          </div>
+        `
+            : ""
+        }
+
+        <div class="field-group">
+          <div class="field-label">Kategori</div>
+          <div class="chip-row" id="txCatRow">${catOptions}</div>
+        </div>
+
+        <label class="field-group">
+          <span class="field-label">Nominal (Rp)</span>
+          <input type="number" name="amount" class="input" min="1" step="500" required value="${escapeHtml(existingTx?.amount || "")}" placeholder="Contoh: 50000" />
+        </label>
+
+        <label class="field-group">
+          <span class="field-label">Keterangan / Catatan</span>
+          <input type="text" name="note" class="input" maxlength="120" value="${escapeHtml(existingTx?.note || "")}" placeholder="Misal: Beli sapu & plastik sampah" />
+        </label>
+
+        <label class="field-group">
+          <span class="field-label">Foto Struk / Bukti (Opsional)</span>
+          <input type="file" name="receiptFile" accept="image/*" class="input-file" />
+          ${
+            existingTx?.hasReceipt
+              ? `
+            <div class="row-between">
+              <label class="checkbox-row"><input type="checkbox" name="removeReceipt" /> <span>Hapus lampiran foto struk lama</span></label>
+              <button type="button" class="btn btn-outline btn-sm" data-action="view-receipt" data-txid="${escapeHtml(existingTx.txId)}">👁 Lihat Struk</button>
+            </div>
+          `
+              : ""
+          }
+        </label>
+
+        <div class="modal-actions">
+          ${
+            isEdit
+              ? `<button type="button" class="btn btn-danger-outline" data-action="delete-tx" data-txid="${escapeHtml(existingTx.txId)}">Hapus</button>`
+              : ""
+          }
+          <button type="button" class="btn btn-outline" data-action="close-modal">Batal</button>
+          <button type="submit" class="btn btn-primary">${isEdit ? "Simpan Perubahan" : "Simpan Kas"}</button>
+        </div>
+      </form>
+    </div>
+  `;
+}
+
+export function renderHouseDetailModal({
+  houseId,
+  ledgerConfig,
+  yearSummary,
+  tenantHistory,
+  selectedYear,
+  selectedMonth,
+  isBendahara,
+  currentUserId
+}) {
+  const name = ledgerConfig.residents?.[houseId] || BlokD1Directory.defaultResidentMap[houseId] || houseId;
+  const phone = ledgerConfig.residentPhones?.[houseId] || "";
+  const ownerEmail = ledgerConfig.houseOwnerEmails?.[houseId] || "";
+  const isOwnerSelf = Boolean(currentUserId && ledgerConfig.houseOwnerUids?.[houseId] === currentUserId);
+  const fee = Number(ledgerConfig.monthlyFee || BlokD1Directory.MONTHLY_FEE_IDR);
+  const paidThisMonth = isHousePaidInYear(yearSummary, houseId, selectedMonth);
+  const monthName = BlokD1Directory.monthNamesFull[selectedMonth - 1];
+  const waDigits = PhoneFormat.toWhatsAppDigits(phone);
+
+  const monthCheckboxes = BlokD1Directory.monthNamesShort
+    .map((mName, idx) => {
+      const m = idx + 1;
+      const paid = isHousePaidInYear(yearSummary, houseId, m);
+      return `
+        <label class="month-check ${paid ? "is-paid" : ""}">
+          <input type="checkbox" name="payMonths" value="${m}" ${paid ? "checked disabled" : ""} />
+          <span>${mName}</span>
+        </label>
+      `;
+    })
+    .join("");
+
+  const houseHistory = (tenantHistory || []).filter((t) => t.houseId === houseId);
+  const historyHtml =
+    houseHistory.length > 0
+      ? houseHistory
+          .map(
+            (h) => `
+          <div class="history-item">
+            <div>
+              <div class="fw-bold">${escapeHtml(h.residentName)}</div>
+              <div class="muted-sub">${escapeHtml(h.periodLabel || "Riwayat lama")}${h.phone ? ` · ${escapeHtml(h.phone)}` : ""}</div>
+              ${h.note ? `<div class="muted-sub">${escapeHtml(h.note)}</div>` : ""}
+            </div>
+            ${
+              isBendahara
+                ? `<button type="button" class="icon-btn text-coral" data-action="delete-tenant-history" data-id="${escapeHtml(h.id || h.docId)}" title="Hapus riwayat">🗑</button>`
+                : ""
+            }
+          </div>
+        `
+          )
+          .join("")
+      : `<div class="muted-note">Belum ada arsip penghuni/pengontrak sebelumnya.</div>`;
+
+  const waReminderText = encodeURIComponent(
+    `Assalamualaikum Bapak/Ibu ${name} (${houseId}), mohon izin mengingatkan iuran kas Blok D1 bulan ${monthName} ${selectedYear} sebesar ${CurrencyFormat.formatRupiah(fee)}. Terima kasih.`
+  );
+
+  return `
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <span class="house-pill">${escapeHtml(houseId)}</span>
+          <h3 style="margin-top:6px">${escapeHtml(name)}</h3>
+          <div class="muted-sub">${phone ? `WA: ${escapeHtml(phone)}` : "Nomor HP belum diisi"}${ownerEmail ? ` · Akun: ${escapeHtml(ownerEmail)}` : ""}</div>
+        </div>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+      </div>
+
+      <div class="status-box ${paidThisMonth ? "is-paid" : "is-unpaid"}">
+        <div>
+          <div class="muted-sub">Status ${monthName} ${selectedYear}</div>
+          <div class="fw-bold">${paidThisMonth ? `✓ Lunas (${CurrencyFormat.formatRupiah(fee)})` : `⏳ Belum Lunas (${CurrencyFormat.formatRupiah(fee)})`}</div>
+        </div>
+        ${
+          isBendahara
+            ? `<button type="button" class="btn ${paidThisMonth ? "btn-outline" : "btn-emerald"}" data-action="toggle-dues-single" data-house="${escapeHtml(houseId)}" data-mark="${paidThisMonth ? "0" : "1"}">
+                ${paidThisMonth ? "Batalkan" : "Tandai Lunas"}
+              </button>`
+            : ""
+        }
+      </div>
+
+      ${
+        waDigits
+          ? `<a class="btn btn-outline btn-block" target="_blank" rel="noopener" href="https://wa.me/${waDigits}?text=${waReminderText}">💬 Chat / Tagih via WhatsApp</a>`
+          : ""
+      }
+
+      ${
+        isBendahara
+          ? `
+        <form id="multiMonthPayForm" class="stack-10 section-divider">
+          <input type="hidden" name="houseId" value="${escapeHtml(houseId)}" />
+          <div class="field-label">Bayar Sekaligus Beberapa Bulan (${selectedYear})</div>
+          <div class="month-check-grid">${monthCheckboxes}</div>
+          <button type="submit" class="btn btn-gold btn-block">Simpan Pembayaran Terpilih</button>
+        </form>
+
+        <form id="editResidentForm" class="stack-10 section-divider">
+          <input type="hidden" name="houseId" value="${escapeHtml(houseId)}" />
+          <div class="field-label">Edit Data Warga ${escapeHtml(houseId)}</div>
+          <input type="text" name="name" class="input" required maxlength="40" value="${escapeHtml(name)}" placeholder="Nama warga" />
+          <input type="tel" name="phone" class="input" maxlength="20" value="${escapeHtml(phone)}" placeholder="Nomor HP / WA (08...)" />
+          <label class="checkbox-row"><input type="checkbox" name="resetLock" /> <span>Lepas ikatan akun Google pemilik rumah ini</span></label>
+          <button type="submit" class="btn btn-primary btn-block">Simpan Data Warga</button>
+        </form>
+
+        <form id="switchTenantForm" class="stack-10 section-divider">
+          <input type="hidden" name="houseId" value="${escapeHtml(houseId)}" />
+          <div class="field-label">Ganti Penghuni / Pengontrak Baru (Arsipkan Lama)</div>
+          <input type="text" name="newName" class="input" required maxlength="40" placeholder="Nama pengontrak baru" />
+          <input type="tel" name="newPhone" class="input" maxlength="20" placeholder="No. WA pengontrak baru" />
+          <input type="text" name="oldPeriodLabel" class="input" maxlength="60" placeholder="Periode lama (misal: Jan-Okt 2026)" />
+          <input type="text" name="oldNote" class="input" maxlength="200" placeholder="Catatan arsip (opsional)" />
+          <label class="checkbox-row"><input type="checkbox" name="resetLock" checked /> <span>Cabut akses Google penghuni lama</span></label>
+          <button type="submit" class="btn btn-outline btn-block">Arsipkan & Ganti Pengontrak</button>
+        </form>
+      `
+          : isOwnerSelf
+            ? `
+        <form id="selfPhoneForm" class="stack-10 section-divider">
+          <input type="hidden" name="houseId" value="${escapeHtml(houseId)}" />
+          <div class="field-label">Perbarui Nomor WhatsApp Rumah Saya</div>
+          <input type="tel" name="phone" class="input" maxlength="20" value="${escapeHtml(phone)}" placeholder="08xxxxxxxxxx" />
+          <button type="submit" class="btn btn-primary btn-block">Simpan Nomor HP</button>
+        </form>
+      `
+            : ""
+      }
+
+      <div class="section-divider stack-8">
+        <div class="field-label">Riwayat Penghuni / Pengontrak</div>
+        ${historyHtml}
+      </div>
+    </div>
+  `;
+}
+
+export function renderQrisModal({ paymentInfo, qrisBase64, monthlyFee, isBendahara }) {
+  const hasInfo = paymentInfo.bankName || paymentInfo.accountNumber || paymentInfo.ewalletNote || qrisBase64;
+  return `
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Info Pembayaran Iuran</h3>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+      </div>
+      <div class="stack-12">
+        <div class="info-banner">Nominal iuran wajib: <strong>${CurrencyFormat.formatRupiah(monthlyFee)} / bulan</strong></div>
+        ${
+          qrisBase64
+            ? `<div class="qris-preview-box"><img src="data:image/jpeg;base64,${qrisBase64}" alt="Kode QRIS Blok D1" /></div>`
+            : ""
+        }
+        ${
+          hasInfo
+            ? `
+          <div class="kv-box">
+            ${paymentInfo.bankName ? `<div><span>Bank / Tujuan</span><strong>${escapeHtml(paymentInfo.bankName)}</strong></div>` : ""}
+            ${
+              paymentInfo.accountNumber
+                ? `<div><span>No. Rekening</span><strong>${escapeHtml(paymentInfo.accountNumber)} <button type="button" class="mini-copy" data-action="copy-text" data-text="${escapeHtml(paymentInfo.accountNumber)}">Salin</button></strong></div>`
+                : ""
+            }
+            ${paymentInfo.accountHolder ? `<div><span>Atas Nama</span><strong>${escapeHtml(paymentInfo.accountHolder)}</strong></div>` : ""}
+            ${paymentInfo.ewalletNote ? `<div><span>Catatan E-Wallet</span><strong>${escapeHtml(paymentInfo.ewalletNote)}</strong></div>` : ""}
+          </div>
+        `
+            : `<div class="muted-note">Bendahara belum mengatur rekening atau QRIS transfer.</div>`
+        }
+        ${
+          isBendahara
+            ? `<button type="button" class="btn btn-primary btn-block" data-action="open-edit-payment">Ubah Rekening & QRIS</button>`
+            : ""
+        }
+      </div>
+    </div>
+  `;
+}
+
+export function renderEditPaymentModal(paymentInfo, hasQris) {
+  return `
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Atur Rekening & QRIS</h3>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+      </div>
+      <form id="paymentInfoForm" class="stack-12">
+        <label class="field-group">
+          <span class="field-label">Nama Bank / E-Wallet</span>
+          <input type="text" name="bankName" class="input" value="${escapeHtml(paymentInfo.bankName || "")}" placeholder="Contoh: BCA / Mandiri / DANA" />
+        </label>
+        <label class="field-group">
+          <span class="field-label">Nomor Rekening / HP E-Wallet</span>
+          <input type="text" name="accountNumber" class="input" value="${escapeHtml(paymentInfo.accountNumber || "")}" placeholder="Contoh: 1234567890" />
+        </label>
+        <label class="field-group">
+          <span class="field-label">Atas Nama</span>
+          <input type="text" name="accountHolder" class="input" value="${escapeHtml(paymentInfo.accountHolder || "")}" placeholder="Nama pemilik rekening" />
+        </label>
+        <label class="field-group">
+          <span class="field-label">Catatan Tambahan</span>
+          <input type="text" name="ewalletNote" class="input" value="${escapeHtml(paymentInfo.ewalletNote || "")}" placeholder="Misal: Sertakan No. Rumah di berita transfer" />
+        </label>
+        <label class="field-group">
+          <span class="field-label">Unggah Gambar QRIS Baru (Opsional)</span>
+          <input type="file" name="qrisFile" accept="image/*" class="input-file" />
+          ${hasQris ? `<label class="checkbox-row"><input type="checkbox" name="removeQris" /> <span>Hapus gambar QRIS saat ini</span></label>` : ""}
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" data-action="close-modal">Batal</button>
+          <button type="submit" class="btn btn-primary">Simpan</button>
+        </div>
+      </form>
+    </div>
+  `;
+}
+
+export function renderAccessApprovalModal(pendingRequests) {
+  const listHtml =
+    pendingRequests.length === 0
+      ? `<div class="muted-note">Semua permintaan akses warga sudah selesai ditinjau.</div>`
+      : pendingRequests
+          .map((req) => {
+            const uid = req.userId || req.id;
+            const houseOptions = BlokD1Directory.houseIds
+              .map(
+                (h) =>
+                  `<option value="${h}" ${h === req.requestedHouseId ? "selected" : ""}>${h}</option>`
+              )
+              .join("");
+            return `
+              <div class="approval-item" data-req-uid="${escapeHtml(uid)}">
+                <div class="fw-bold">${escapeHtml(req.requesterName)} → ${escapeHtml(req.requestedHouseId)}</div>
+                <div class="muted-sub">${escapeHtml(req.requesterEmail)}</div>
+                <div class="approval-controls">
+                  <select class="input" id="approveHouse_${escapeHtml(uid)}">${houseOptions}</select>
+                  <label class="checkbox-row"><input type="checkbox" id="useReqName_${escapeHtml(uid)}" /> <span>Pakai nama pemohon</span></label>
+                </div>
+                <div class="row-gap-8">
+                  <button type="button" class="btn btn-emerald flex-1" data-action="approve-req" data-uid="${escapeHtml(uid)}">Setujui</button>
+                  <button type="button" class="btn btn-danger-outline flex-1" data-action="reject-req" data-uid="${escapeHtml(uid)}">Tolak</button>
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+
+  return `
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Persetujuan Akses Warga (${pendingRequests.length})</h3>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+      </div>
+      <div class="stack-12">${listHtml}</div>
+    </div>
+  `;
+}
+
+export function renderAnnouncementModal(existing) {
+  const cat = existing?.category || "Info";
+  const catOptions = BlokD1Directory.announcementCategories
+    .map(
+      (c) => `<option value="${c}" ${c === cat ? "selected" : ""}>${c}</option>`
+    )
+    .join("");
+  return `
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>${existing ? "Edit Pengumuman" : "Buat Pengumuman Blok D1"}</h3>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">✕</button>
+      </div>
+      <form id="announcementForm" class="stack-12">
+        <input type="hidden" name="id" value="${escapeHtml(existing?.id || existing?.docId || "")}" />
+        <label class="field-group">
+          <span class="field-label">Kategori</span>
+          <select name="category" class="input">${catOptions}</select>
+        </label>
+        <label class="field-group">
+          <span class="field-label">Judul</span>
+          <input type="text" name="title" class="input" required maxlength="80" value="${escapeHtml(existing?.title || "")}" placeholder="Contoh: Kerja Bakti Minggu Pagi" />
+        </label>
+        <label class="field-group">
+          <span class="field-label">Isi Pengumuman</span>
+          <textarea name="body" class="input textarea" required maxlength="500" rows="4" placeholder="Tulis detail info untuk warga...">${escapeHtml(existing?.body || "")}</textarea>
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" name="pinned" ${existing?.pinned ? "checked" : ""} />
+          <span>Sematkan di bagian paling atas</span>
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" data-action="close-modal">Batal</button>
+          <button type="submit" class="btn btn-primary">Terbitkan</button>
+        </div>
+      </form>
+    </div>
+  `;
+}
+
+export function renderSimpleTreasurerModals(type, ctx) {
+  if (type === "opening-balance") {
+    return `
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3>Saldo Awal Tahun ${ctx.selectedYear}</h3>
+          <button type="button" class="icon-btn" data-action="close-modal">✕</button>
+        </div>
+        <form id="openingBalanceForm" class="stack-12">
+          <label class="field-group">
+            <span class="field-label">Nominal Saldo Awal (Rp)</span>
+            <input type="number" name="amount" id="openingBalanceInput" class="input" min="0" value="${Number(ctx.yearSummary?.openingBalance || 0)}" required />
+          </label>
+          <button type="button" class="btn btn-outline btn-block" data-action="fetch-prev-balance">Ambil dari Saldo Akhir ${ctx.selectedYear - 1}</button>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-outline" data-action="close-modal">Batal</button>
+            <button type="submit" class="btn btn-primary">Simpan</button>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+  if (type === "monthly-fee") {
+    return `
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3>Ubah Nominal Iuran Bulanan</h3>
+          <button type="button" class="icon-btn" data-action="close-modal">✕</button>
+        </div>
+        <form id="monthlyFeeForm" class="stack-12">
+          <label class="field-group">
+            <span class="field-label">Tarif Iuran per Rumah (Rp)</span>
+            <input type="number" name="fee" class="input" min="1000" max="10000000" step="1000" value="${Number(ctx.ledgerConfig?.monthlyFee || 10000)}" required />
+          </label>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-outline" data-action="close-modal">Batal</button>
+            <button type="submit" class="btn btn-primary">Simpan</button>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+  if (type === "change-pin") {
+    return `
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3>Ubah PIN Bendahara</h3>
+          <button type="button" class="icon-btn" data-action="close-modal">✕</button>
+        </div>
+        <form id="changePinForm" class="stack-12">
+          <label class="field-group">
+            <span class="field-label">PIN Lama (6 Angka)</span>
+            <input type="password" name="oldPin" class="input" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required />
+          </label>
+          <label class="field-group">
+            <span class="field-label">PIN Baru (6 Angka)</span>
+            <input type="password" name="newPin" class="input" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required />
+          </label>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-outline" data-action="close-modal">Batal</button>
+            <button type="submit" class="btn btn-primary">Simpan PIN</button>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+  if (type === "treasurer-mgmt") {
+    const emails = (ctx.ledgerConfig?.backupTreasurerEmails || []).join("\n");
+    return `
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3>Bendahara & Cadangan</h3>
+          <button type="button" class="icon-btn" data-action="close-modal">✕</button>
+        </div>
+        <form id="treasurerMgmtForm" class="stack-12">
+          <label class="field-group">
+            <span class="field-label">Nama Penanda Tangan Laporan</span>
+            <input type="text" name="treasurerName" class="input" required maxlength="60" value="${escapeHtml(ctx.ledgerConfig?.treasurerName || "Bendahara Blok D1")}" />
+          </label>
+          <label class="field-group">
+            <span class="field-label">Email Bendahara Cadangan (Maks 5, pisahkan baris/koma)</span>
+            <textarea name="backupEmails" class="input textarea" rows="3" placeholder="contoh1@gmail.com">${escapeHtml(emails)}</textarea>
+          </label>
+          <label class="checkbox-row">
+            <input type="checkbox" name="claimPrimary" />
+            <span>Tetapkan akun Google saya sebagai Bendahara Utama</span>
+          </label>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-outline" data-action="close-modal">Batal</button>
+            <button type="submit" class="btn btn-primary">Simpan</button>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+  if (type === "app-update") {
+    const up = ctx.ledgerConfig?.appUpdate || {};
+    return `
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3>Pengaturan Link APK & Rilis</h3>
+          <button type="button" class="icon-btn" data-action="close-modal">✕</button>
+        </div>
+        <form id="appUpdateForm" class="stack-12">
+          <label class="field-group">
+            <span class="field-label">Versi Terbaru (mis. 1.7)</span>
+            <input type="text" name="latestVersionName" class="input" required maxlength="24" value="${escapeHtml(up.latestVersionName || "1.7")}" />
+          </label>
+          <label class="field-group">
+            <span class="field-label">Kode Build (mis. 8)</span>
+            <input type="number" name="latestVersionCode" class="input" required min="1" max="100000" value="${Number(up.latestVersionCode || 8)}" />
+          </label>
+          <label class="field-group">
+            <span class="field-label">Repo GitHub (pemilik/nama-repo, Opsional)</span>
+            <input type="text" name="githubRepo" class="input" maxlength="100" value="${escapeHtml(up.githubRepo || "")}" placeholder="mis. warga/kas-blok-d1" />
+          </label>
+          <label class="field-group">
+            <span class="field-label">URL Unduhan Langsung APK (https://..., Opsional)</span>
+            <input type="url" name="downloadUrl" class="input" maxlength="300" value="${escapeHtml(up.downloadUrl || "")}" placeholder="https://..." />
+          </label>
+          <label class="field-group">
+            <span class="field-label">Catatan Rilis</span>
+            <input type="text" name="releaseNotes" class="input" maxlength="300" value="${escapeHtml(up.releaseNotes || "")}" />
+          </label>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-outline" data-action="close-modal">Batal</button>
+            <button type="submit" class="btn btn-primary">Simpan</button>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+  return "";
+}
