@@ -222,6 +222,23 @@ object AccessRequestNotifier {
     )
   }
 
+  suspend fun sendRegistrationNtfyNotification(
+    topicInput: String,
+    houseId: String,
+    residentName: String,
+    email: String,
+  ): Result<Unit> {
+    val topic = normalizeNtfyTopic(topicInput)
+    if (!isValidNtfyTopic(topic)) {
+      return Result.failure(IllegalArgumentException("Topik ntfy minimal 8 karakter (huruf/angka/strip)."))
+    }
+    return postNtfyMessage(
+      topic = topic,
+      title = "Warga Terdaftar · $houseId",
+      message = "$residentName ($email) mendaftarkan akun ke rumah $houseId di Kas Blok D1.",
+    )
+  }
+
   suspend fun sendNtfyTestNotification(topicInput: String): Result<Unit> {
     val topic = normalizeNtfyTopic(topicInput)
     if (!isValidNtfyTopic(topic)) {

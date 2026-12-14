@@ -801,3 +801,168 @@ test("appMeta/notifications allows verified users to read, restricts writes to B
   await assertSucceeds(wargaDb.collection("appMeta").doc("notifications").get());
   await assertFails(adminDb.collection("appMeta").doc("notifications").delete());
 });
+
+test("appMeta/publicSummary allows unauthenticated get ONLY, writes restricted to Bendahara", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = authedDb(ADMIN_UID, ADMIN_EMAIL);
+  const wargaDb = authedDb(WARGA_UID, WARGA_EMAIL);
+  const created = pastDate(5000);
+
+  // Warga and unauth CANNOT write publicSummary
+  await assertFails(
+    unauthDb.collection("appMeta").doc("publicSummary").set({
+      currentBalance: 1000000,
+      currentYear: 2026,
+      updatedBy: "anon",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    wargaDb.collection("appMeta").doc("publicSummary").set({
+      currentBalance: 1000000,
+      currentYear: 2026,
+      updatedBy: WARGA_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Admin/Bendahara CAN create and update publicSummary
+  await assertSucceeds(
+    adminDb.collection("appMeta").doc("publicSummary").set({
+      currentBalance: 2450000,
+      currentYear: 2026,
+      updatedBy: ADMIN_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Unauthenticated user CAN get publicSummary, CANNOT list appMeta or get notifications
+  await assertSucceeds(unauthDb.collection("appMeta").doc("publicSummary").get());
+  await assertFails(unauthDb.collection("appMeta").get());
+  await assertFails(unauthDb.collection("appMeta").doc("notifications").get());
+  await assertFails(adminDb.collection("appMeta").doc("publicSummary").delete());
+});
+
+test("houseRegistrations instant registration supports multiple emails per house, ledger read, phone edit, and Bendahara full control", async () => {
+  const adminDb = authedDb(ADMIN_UID, ADMIN_EMAIL);
+  const wargaDb = authedDb(WARGA_UID, WARGA_EMAIL);
+  const warga2Db = authedDb(WARGA2_UID, WARGA2_EMAIL);
+  const unverifiedDb = authedDb(OUTSIDER_UID, OUTSIDER_EMAIL, false);
+  const created = pastDate(10000);
+
+  await assertSucceeds(
+    adminDb
+      .collection("ledgers")
+      .doc(LEDGER_ID)
+      .set({
+        title: "Kas Warga Blok D1",
+        monthlyFee: 10000,
+        treasurerUid: ADMIN_UID,
+        treasurerEmail: ADMIN_EMAIL,
+        pinHash: VALID_PIN_HASH,
+        pinSalt: VALID_PIN_SALT,
+        pinConfigured: true,
+        memberUids: [ADMIN_UID],
+        residents: DEFAULT_RESIDENTS,
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // Unverified email CANNOT self-register
+  await assertFails(
+    unverifiedDb.collection("houseRegistrations").doc(OUTSIDER_UID).set({
+      userId: OUTSIDER_UID,
+      email: OUTSIDER_EMAIL,
+      residentName: "Unverified",
+      houseId: "D1-05",
+      status: "active",
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Resident CANNOT list directory or self-register with another email
+  await assertFails(wargaDb.collection("houseRegistrations").get());
+  await assertFails(
+    wargaDb.collection("houseRegistrations").doc(WARGA_UID).set({
+      userId: WARGA_UID,
+      email: "spoof@example.com",
+      residentName: "Vero",
+      houseId: "D1-05",
+      status: "active",
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Two verified Google accounts CAN both register to the same house D1-05 immediately
+  await assertSucceeds(
+    wargaDb.collection("houseRegistrations").doc(WARGA_UID).set({
+      userId: WARGA_UID,
+      email: WARGA_EMAIL,
+      residentName: "Vero",
+      houseId: "D1-05",
+      status: "active",
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    })
+  );
+  await assertSucceeds(
+    warga2Db.collection("houseRegistrations").doc(WARGA2_UID).set({
+      userId: WARGA2_UID,
+      email: WARGA2_EMAIL,
+      residentName: "Keluarga Vero",
+      houseId: "D1-05",
+      status: "active",
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Both registered accounts can immediately read the ledger and update ONLY D1-05 phone
+  await assertSucceeds(wargaDb.collection("ledgers").doc(LEDGER_ID).get());
+  await assertSucceeds(warga2Db.collection("ledgers").doc(LEDGER_ID).get());
+  await assertSucceeds(
+    warga2Db.collection("ledgers").doc(LEDGER_ID).update({
+      residentPhones: { "D1-05": "081234567890" },
+      phoneEditHouseId: "D1-05",
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertFails(
+    warga2Db.collection("ledgers").doc(LEDGER_ID).update({
+      residentPhones: { "D1-05": "081234567890", "D1-06": "08999999999" },
+      phoneEditHouseId: "D1-06",
+      updatedAt: pastDate(2500),
+    })
+  );
+
+  // Bendahara CAN list all registered emails and reassign house / block a user
+  await assertSucceeds(adminDb.collection("houseRegistrations").get());
+  await assertSucceeds(
+    adminDb.collection("houseRegistrations").doc(WARGA2_UID).update({
+      houseId: "D1-08",
+      status: "blocked",
+      note: "Akun dipindah & diblokir",
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Blocked resident CANNOT read ledger and CANNOT self-unblock
+  await assertFails(warga2Db.collection("ledgers").doc(LEDGER_ID).get());
+  await assertFails(
+    warga2Db.collection("houseRegistrations").doc(WARGA2_UID).update({
+      status: "active",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Bendahara CAN delete registration
+  await assertSucceeds(adminDb.collection("houseRegistrations").doc(WARGA2_UID).delete());
+});
+

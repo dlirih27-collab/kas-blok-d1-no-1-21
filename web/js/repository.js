@@ -98,8 +98,20 @@ function accessRequestRef(uid) {
   return doc(db, "accessRequests", uid);
 }
 
+function houseRegistrationsCol() {
+  return collection(db, "houseRegistrations");
+}
+
+function houseRegistrationRef(regId) {
+  return doc(db, "houseRegistrations", regId);
+}
+
 function notificationMetaRef() {
   return doc(db, "appMeta", "notifications");
+}
+
+function publicSummaryRef() {
+  return doc(db, "appMeta", "publicSummary");
 }
 
 function makeUuidShort(prefix) {
@@ -187,15 +199,77 @@ export const WebAuthService = {
 };
 
 export const TreasuryRepo = {
+  observePublicSummary(onData) {
+    return onSnapshot(
+      publicSummaryRef(),
+      (snap) => {
+        if (!snap.exists()) {
+          onData(null);
+        } else {
+          const d = snap.data() || {};
+          onData({
+            currentBalance: Number(d.currentBalance || 0),
+            currentYear: Number(d.currentYear || new Date().getFullYear())
+          });
+        }
+      },
+      () => onData(null)
+    );
+  },
+
+  async syncPublicSummary(year, currentBalance) {
+    const user = auth.currentUser;
+    if (!user?.uid) return;
+    const safeYear = Math.round(Number(year) || new Date().getFullYear());
+    if (safeYear < 2020 || safeYear > 2100) return;
+    const safeBal = Math.min(100_000_000_000, Math.max(-1_000_000_000, Math.round(Number(currentBalance) || 0)));
+    const ref = publicSummaryRef();
+    const existing = await getDoc(ref);
+    const createdAt = existing.exists() ? existing.data()?.createdAt : null;
+    await setDoc(ref, {
+      currentBalance: safeBal,
+      currentYear: safeYear,
+      updatedBy: user.uid,
+      createdAt: createdAt || serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  },
+
+  async bestEffortSyncPublicSummaryForYear(year) {
+    try {
+      const nowYear = new Date().getFullYear();
+      if (Number(year) !== nowYear) return;
+      const snap = await getDoc(yearRef(year));
+      if (!snap.exists()) return;
+      const bal = computeYearlyBalance(snap.data());
+      await this.syncPublicSummary(year, bal);
+    } catch {
+      // Abaikan kegagalan sinkronisasi ringkasan publik agar mutasi kas utama tidak terganggu
+    }
+  },
+
   async checkOrBootstrapLedgerAccess() {
     const user = requireUser();
+    let myReg = null;
+    try {
+      const regSnap = await getDoc(houseRegistrationRef(user.uid));
+      if (regSnap.exists()) {
+        myReg = { id: regSnap.id, docId: regSnap.id, ...regSnap.data() };
+      }
+    } catch {
+      // Abaikan jika gagal membaca registrasi sendiri
+    }
+
     const ref = ledgerRef();
     let snap;
     try {
       snap = await getDoc(ref);
     } catch (err) {
       if (err?.code === "permission-denied") {
-        return { status: "pending_approval" };
+        if (myReg?.status === "blocked") {
+          return { status: "blocked", registration: myReg };
+        }
+        return { status: "needs_house_selection", registration: myReg };
       }
       throw err;
     }
@@ -219,9 +293,28 @@ export const TreasuryRepo = {
       };
       await setDoc(ref, payload);
       const created = await getDoc(ref);
-      return { status: "granted", ledgerConfig: { id: created.id, ...created.data() } };
+      return {
+        status: "granted",
+        ledgerConfig: { id: created.id, ...created.data() },
+        myRegistration: myReg
+      };
     }
-    return { status: "granted", ledgerConfig: { id: snap.id, ...snap.data() } };
+
+    const ledgerConfig = { id: snap.id, ...snap.data() };
+    const isTreasurer = isUserAuthorizedTreasurer(ledgerConfig, user.uid, user.email);
+    if (!isTreasurer) {
+      if (myReg?.status === "blocked") {
+        return { status: "blocked", registration: myReg };
+      }
+      const hasActiveReg =
+        myReg?.status === "active" && BlokD1Directory.houseIds.includes(myReg.houseId);
+      const hasLegacyHouse = Boolean(ownedHouseIdFor(ledgerConfig, user.uid));
+      if (!hasActiveReg && !hasLegacyHouse) {
+        return { status: "needs_house_selection", registration: myReg };
+      }
+    }
+
+    return { status: "granted", ledgerConfig, myRegistration: myReg };
   },
 
   observeLedgerConfig(onData, onError) {
@@ -361,6 +454,33 @@ export const TreasuryRepo = {
     );
   },
 
+  observeMyHouseRegistration(uid, onData) {
+    return onSnapshot(
+      houseRegistrationRef(uid),
+      (snap) => {
+        onData(snap.exists() ? { id: snap.id, docId: snap.id, ...snap.data() } : null);
+      },
+      () => onData(null)
+    );
+  },
+
+  observeAllHouseRegistrations(onData) {
+    return onSnapshot(
+      houseRegistrationsCol(),
+      (qSnap) => {
+        const list = qSnap.docs
+          .map((d) => ({ id: d.id, docId: d.id, ...d.data() }))
+          .sort((a, b) => {
+            const hCmp = String(a.houseId || "").localeCompare(String(b.houseId || ""));
+            if (hCmp !== 0) return hCmp;
+            return String(a.email || "").localeCompare(String(b.email || ""));
+          });
+        onData(list);
+      },
+      () => onData([])
+    );
+  },
+
   async getUserSessionProfile() {
     const user = auth.currentUser;
     if (!user) return null;
@@ -393,7 +513,7 @@ export const TreasuryRepo = {
     }
   },
 
-  async submitAccessRequest(houseId, residentName) {
+  async registerMyHouse(houseId, residentName) {
     const user = requireUser();
     const email = String(user.email || "").trim().toLowerCase();
     if (!email) throw new Error("Email Google terverifikasi tidak ditemukan.");
@@ -401,26 +521,131 @@ export const TreasuryRepo = {
     const cleanName = String(residentName || "").trim().slice(0, 40);
     if (cleanName.length < 2) throw new Error("Nama penghuni minimal 2 karakter.");
 
-    const ref = accessRequestRef(user.uid);
-    const existing = await getDoc(ref);
-    const createdAt = existing.exists() ? existing.data().createdAt : null;
-    await setDoc(ref, {
+    const ref = houseRegistrationRef(user.uid);
+    let existing = null;
+    try {
+      const snap = await getDoc(ref);
+      if (snap.exists()) existing = snap.data();
+    } catch {
+      existing = null;
+    }
+    if (existing?.status === "blocked") {
+      throw new Error("Akun ini diblokir oleh Bendahara. Hubungi Bendahara untuk membuka akses.");
+    }
+
+    const payload = {
       userId: user.uid,
-      requesterEmail: email,
-      requesterName: cleanName,
-      requestedHouseId: houseId,
-      status: "pending",
-      createdAt: createdAt || serverTimestamp(),
+      email,
+      residentName: cleanName,
+      houseId,
+      status: "active",
+      note: String(existing?.note || ""),
+      updatedBy: user.uid,
+      createdAt: existing?.createdAt || serverTimestamp(),
       updatedAt: serverTimestamp()
-    });
+    };
+    await setDoc(ref, payload);
+    await this.saveUserSessionProfile("warga", houseId);
+
     try {
       const cfg = await this.fetchNotificationSettingsOnce();
       if (cfg.ntfyEnabled && NtfyHelper.isValidTopic(cfg.ntfyTopic)) {
-        await this.sendNtfyNotification(cfg.ntfyTopic, houseId, cleanName);
+        await this.sendRegistrationNtfyNotification(cfg.ntfyTopic, houseId, cleanName, email);
       }
     } catch {
-      // Abaikan gangguan ntfy agar pengajuan akses tetap tersimpan sukses
+      // Abaikan gangguan ntfy agar pendaftaran tetap langsung masuk kas
     }
+    return { id: user.uid, docId: user.uid, ...payload };
+  },
+
+  async saveHouseRegistrationByTreasurer({ docId, userId, email, houseId, residentName, status, note }) {
+    const user = requireUser();
+    const cleanEmail = String(email || "").trim().toLowerCase().slice(0, 160);
+    if (!cleanEmail || !cleanEmail.includes("@") || !cleanEmail.includes(".")) {
+      throw new Error("Format alamat email Google tidak valid.");
+    }
+    if (!BlokD1Directory.houseIds.includes(houseId)) {
+      throw new Error("Nomor rumah harus D1-01 s/d D1-21.");
+    }
+    const cleanName = String(residentName || "").trim().slice(0, 40);
+    if (cleanName.length < 2) throw new Error("Nama warga minimal 2 karakter.");
+    const cleanStatus = status === "blocked" ? "blocked" : "active";
+    const cleanNote = String(note || "").trim().slice(0, 200);
+
+    const rawId = String(docId || "").trim();
+    const cleanUserId = String(userId || "").trim();
+    const targetId =
+      rawId && !rawId.startsWith("legacy_")
+        ? rawId
+        : cleanUserId || makeUuidShort("reg");
+    const ref = houseRegistrationRef(targetId);
+    const snap = await getDoc(ref);
+    const existing = snap.exists() ? snap.data() : null;
+
+    await setDoc(ref, {
+      userId: existing?.userId || targetId,
+      email: cleanEmail,
+      residentName: cleanName,
+      houseId,
+      status: cleanStatus,
+      note: cleanNote,
+      updatedBy: user.uid,
+      createdAt: existing?.createdAt || serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  },
+
+  async deleteHouseRegistrationByTreasurer(reg) {
+    requireUser();
+    const rawId = String(reg?.docId || reg?.id || "").trim();
+    const uid = String(reg?.userId || rawId).trim();
+    const houseId = String(reg?.houseId || "").trim();
+    const email = String(reg?.email || "").trim().toLowerCase();
+
+    if (rawId && !rawId.startsWith("legacy_")) {
+      const snap = await getDoc(houseRegistrationRef(rawId));
+      if (snap.exists()) {
+        await deleteDoc(houseRegistrationRef(rawId));
+      }
+    }
+
+    if (houseId) {
+      const lSnap = await getDoc(ledgerRef());
+      if (lSnap.exists()) {
+        const data = lSnap.data() || {};
+        const owners = { ...(data.houseOwnerUids || {}) };
+        const ownerEmails = { ...(data.houseOwnerEmails || {}) };
+        const curOwnerUid = String(owners[houseId] || "");
+        const curOwnerEmail = String(ownerEmails[houseId] || "").trim().toLowerCase();
+        const matchesOwner =
+          (uid && curOwnerUid === uid) || (email && curOwnerEmail && curOwnerEmail === email);
+        if (matchesOwner) {
+          delete owners[houseId];
+          delete ownerEmails[houseId];
+          const updates = {
+            houseOwnerUids: owners,
+            houseOwnerEmails: ownerEmails,
+            updatedAt: serverTimestamp()
+          };
+          const members = new Set(data.memberUids || []);
+          const backupUids = data.backupTreasurerUids || [];
+          if (
+            curOwnerUid &&
+            curOwnerUid !== data.treasurerUid &&
+            !backupUids.includes(curOwnerUid) &&
+            !Object.values(owners).includes(curOwnerUid)
+          ) {
+            members.delete(curOwnerUid);
+            updates.memberUids = Array.from(members);
+          }
+          await updateDoc(ledgerRef(), updates);
+        }
+      }
+    }
+  },
+
+  async submitAccessRequest(houseId, residentName) {
+    return this.registerMyHouse(houseId, residentName);
   },
 
   observeNotificationSettings(onData) {
@@ -477,24 +702,29 @@ export const TreasuryRepo = {
     });
   },
 
-  async sendNtfyNotification(topicInput, houseId, residentName) {
+  async sendRegistrationNtfyNotification(topicInput, houseId, residentName, email = "") {
     const topic = NtfyHelper.normalizeTopic(topicInput);
     if (!NtfyHelper.isValidTopic(topic)) {
       throw new Error("Topik ntfy minimal 8 karakter (huruf/angka/strip).");
     }
+    const emailPart = email ? ` (${email})` : "";
     const res = await fetch(`https://ntfy.sh/${topic}`, {
       method: "POST",
       headers: {
-        Title: `Permintaan Akses Kas Blok D1 (${houseId})`,
-        Priority: "high",
+        Title: `Warga Blok D1 Masuk (${houseId})`,
+        Priority: "default",
         Tags: "house,bell",
         "Content-Type": "text/plain; charset=utf-8"
       },
-      body: `${residentName} mengajukan akses rumah ${houseId}. Buka aplikasi atau website Kas Blok D1 untuk menyetujui.`
+      body: `${residentName}${emailPart} mendaftarkan akun untuk rumah ${houseId}.`
     });
     if (!res.ok) {
       throw new Error(`Gagal mengirim ke ntfy.sh (HTTP ${res.status}).`);
     }
+  },
+
+  async sendNtfyNotification(topicInput, houseId, residentName) {
+    return this.sendRegistrationNtfyNotification(topicInput, houseId, residentName);
   },
 
   async sendNtfyTest(topicInput) {
@@ -762,6 +992,7 @@ export const TreasuryRepo = {
         updatedAt: serverTimestamp()
       });
     });
+    await this.bestEffortSyncPublicSummaryForYear(year);
   },
 
   async payMultipleMonthsDues(year, months, houseId, residentName, monthlyFee) {
@@ -859,6 +1090,7 @@ export const TreasuryRepo = {
         updatedAt: serverTimestamp()
       });
     });
+    await this.bestEffortSyncPublicSummaryForYear(year);
   },
 
   async updateOrDeleteCashTransaction({ year, month, txId, updatedTx, newReceiptBase64, removeReceipt }) {
@@ -963,6 +1195,7 @@ export const TreasuryRepo = {
         updatedAt: serverTimestamp()
       });
     });
+    await this.bestEffortSyncPublicSummaryForYear(year);
   },
 
   async fetchReceiptImage(assetId) {
@@ -1001,6 +1234,7 @@ export const TreasuryRepo = {
         updatedAt: serverTimestamp()
       });
     });
+    await this.bestEffortSyncPublicSummaryForYear(year);
   },
 
   async updateMonthlyFee(newFee) {
@@ -1133,10 +1367,18 @@ export const TreasuryRepo = {
     if (!PhoneFormat.isValidOrBlank(cleanPhone)) {
       throw new Error("Nomor telepon harus 8-15 digit angka atau kosongkan.");
     }
-    const snap = await getDoc(ledgerRef());
+    const [snap, regSnap] = await Promise.all([
+      getDoc(ledgerRef()),
+      getDoc(houseRegistrationRef(user.uid)).catch(() => null)
+    ]);
     const data = snap.data() || {};
-    if (data.houseOwnerUids?.[houseId] !== user.uid) {
-      throw new Error(`Hanya pemilik email rumah ${houseId} yang dapat mengubah nomor HP ini.`);
+    const isActiveReg =
+      regSnap?.exists() &&
+      regSnap.data()?.status === "active" &&
+      regSnap.data()?.houseId === houseId;
+    const isLegacyOwner = data.houseOwnerUids?.[houseId] === user.uid;
+    if (!isActiveReg && !isLegacyOwner) {
+      throw new Error(`Hanya akun warga rumah ${houseId} yang dapat mengubah nomor HP ini.`);
     }
     const phones = { ...(data.residentPhones || {}) };
     if (!cleanPhone) delete phones[houseId];

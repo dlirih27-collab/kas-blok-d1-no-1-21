@@ -394,9 +394,211 @@ export function renderFullTransactionsTable({
   `;
 }
 
+export function combineHouseRegistrations(ledgerConfig, allRegistrations) {
+  const baseList = Array.isArray(allRegistrations) ? allRegistrations : [];
+  const seenUids = new Set(baseList.map((r) => r.userId).filter(Boolean));
+  const seenHouseEmails = new Set(
+    baseList
+      .map((r) => `${String(r.houseId || "")}|${String(r.email || "").trim().toLowerCase()}`)
+      .filter((k) => !k.endsWith("|"))
+  );
+
+  const combined = baseList.map((r) => ({
+    ...r,
+    docId: r.docId || r.id || r.userId || "",
+    isLegacyOnly: false
+  }));
+
+  const ownerUids = ledgerConfig?.houseOwnerUids || {};
+  const ownerEmails = ledgerConfig?.houseOwnerEmails || {};
+  const residents = ledgerConfig?.residents || {};
+
+  for (const houseId of BlokD1Directory.houseIds) {
+    const uid = String(ownerUids[houseId] || "").trim();
+    const email = String(ownerEmails[houseId] || "").trim().toLowerCase();
+    if (!uid && !email) continue;
+    const key = `${houseId}|${email}`;
+    if ((uid && seenUids.has(uid)) || (email && seenHouseEmails.has(key))) continue;
+    combined.push({
+      id: `legacy_${houseId}_${uid || "owner"}`,
+      docId: `legacy_${houseId}_${uid || "owner"}`,
+      userId: uid,
+      email: email || "(Akun lama tanpa email)",
+      residentName: residents[houseId] || BlokD1Directory.defaultResidentMap[houseId] || houseId,
+      houseId,
+      status: "active",
+      note: "Tertaut dari sistem persetujuan lama",
+      isLegacyOnly: true
+    });
+  }
+
+  combined.sort((a, b) => {
+    const hc = String(a.houseId || "").localeCompare(String(b.houseId || ""));
+    if (hc !== 0) return hc;
+    if ((a.status === "blocked") !== (b.status === "blocked")) {
+      return a.status === "blocked" ? 1 : -1;
+    }
+    return String(a.email || "").localeCompare(String(b.email || ""));
+  });
+  return combined;
+}
+
+export function renderHouseRegistrationsDirectoryCard({
+  ledgerConfig,
+  allRegistrations,
+  search = "",
+  statusFilter = "ALL"
+}) {
+  const combined = combineHouseRegistrations(ledgerConfig, allRegistrations);
+  const activeCount = combined.filter((r) => r.status !== "blocked").length;
+  const blockedCount = combined.filter((r) => r.status === "blocked").length;
+  const coveredHouses = new Set(combined.filter((r) => r.status !== "blocked").map((r) => r.houseId)).size;
+
+  const q = String(search || "").trim().toLowerCase();
+  const filtered = combined.filter((r) => {
+    if (statusFilter === "ACTIVE" && r.status === "blocked") return false;
+    if (statusFilter === "BLOCKED" && r.status !== "blocked") return false;
+    if (q) {
+      const hay = `${r.houseId || ""} ${r.email || ""} ${r.residentName || ""} ${r.note || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const rowsHtml = filtered
+    .map((r) => {
+      const isBlocked = r.status === "blocked";
+      const regKey = r.docId || r.id || "";
+      return `
+        <tr>
+          <td><span class="house-badge">${escapeHtml(r.houseId || "-")}</span></td>
+          <td>
+            <div class="fw-semibold">${escapeHtml(r.residentName || "-")}</div>
+            ${r.note ? `<div class="muted-xs">${escapeHtml(r.note)}</div>` : ""}
+          </td>
+          <td>
+            <div class="fw-semibold">${escapeHtml(r.email || "-")}</div>
+            ${r.isLegacyOnly ? `<span class="badge badge-neutral" style="margin-top:2px">Legacy</span>` : ""}
+          </td>
+          <td>
+            <span class="badge ${isBlocked ? "badge-danger" : "badge-success"}">
+              ${isBlocked ? "Diblokir" : "Aktif"}
+            </span>
+          </td>
+          <td class="text-right">
+            <div class="row-actions">
+              <button type="button" class="btn btn-outline btn-xs" data-action="edit-reg" data-regid="${escapeHtml(regKey)}">
+                ${icon("pencil", "", 13)} Edit
+              </button>
+              <button type="button" class="btn ${isBlocked ? "btn-success" : "btn-outline"} btn-xs" data-action="toggle-reg-status" data-regid="${escapeHtml(regKey)}">
+                ${isBlocked ? "Aktifkan" : "Blokir"}
+              </button>
+              <button type="button" class="icon-btn-sm text-danger" data-action="confirm-del-reg" data-regid="${escapeHtml(regKey)}" title="Hapus akun terdaftar">
+                ${icon("trash-2", "", 14)}
+              </button>
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  const mobileCards = filtered
+    .map((r) => {
+      const isBlocked = r.status === "blocked";
+      const regKey = r.docId || r.id || "";
+      return `
+        <div class="mobile-list-card">
+          <div class="row-between">
+            <div class="row-gap-8 min-w-0">
+              <span class="house-badge">${escapeHtml(r.houseId || "-")}</span>
+              <span class="fw-semibold text-truncate">${escapeHtml(r.residentName || "-")}</span>
+            </div>
+            <span class="badge ${isBlocked ? "badge-danger" : "badge-success"}">
+              ${isBlocked ? "Diblokir" : "Aktif"}
+            </span>
+          </div>
+          <div class="muted-sub" style="margin-top:6px;word-break:break-all">${escapeHtml(r.email || "-")}</div>
+          ${r.note ? `<div class="muted-xs" style="margin-top:3px">${escapeHtml(r.note)}</div>` : ""}
+          <div class="row-gap-6 flex-wrap" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border)">
+            <button type="button" class="btn btn-primary btn-xs" data-action="edit-reg" data-regid="${escapeHtml(regKey)}">
+              ${icon("pencil", "", 12)} Edit Email & Rumah
+            </button>
+            <button type="button" class="btn ${isBlocked ? "btn-success" : "btn-outline"} btn-xs" data-action="toggle-reg-status" data-regid="${escapeHtml(regKey)}">
+              ${isBlocked ? "Aktifkan" : "Blokir"}
+            </button>
+            <button type="button" class="btn btn-danger-outline btn-xs" data-action="confirm-del-reg" data-regid="${escapeHtml(regKey)}">
+              Hapus
+            </button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  return `
+    <div class="card stack-12">
+      <div class="card-head">
+        <div class="row-gap-10">
+          <span class="icon-badge is-navy">${icon("shield", "", 18)}</span>
+          <div>
+            <div class="h3-title">Daftar Email Google & No. Rumah Terdaftar (Khusus Bendahara)</div>
+            <div class="muted-sub">${combined.length} akun terdaftar · ${activeCount} aktif · ${blockedCount} diblokir · ${coveredHouses}/21 rumah terwakili</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" data-action="open-add-reg">
+          ${icon("plus", "", 15)} Tambah Email
+        </button>
+      </div>
+
+      <div class="table-toolbar" style="margin-bottom:0">
+        <div class="table-toolbar-left">
+          <div class="search-input-wrap">
+            <span class="search-icon">${icon("search", "", 15)}</span>
+            <input type="search" id="regDirSearchInput" class="input input-search" placeholder="Cari email Google, nomor rumah (D1-05), atau nama..." value="${escapeHtml(search || "")}" />
+          </div>
+          <div class="chip-row">
+            <button type="button" class="chip ${statusFilter === "ALL" ? "is-active" : ""}" data-action="reg-dir-filter" data-filter="ALL">Semua (${combined.length})</button>
+            <button type="button" class="chip ${statusFilter === "ACTIVE" ? "is-active" : ""}" data-action="reg-dir-filter" data-filter="ACTIVE">Aktif (${activeCount})</button>
+            <button type="button" class="chip ${statusFilter === "BLOCKED" ? "is-active" : ""}" data-action="reg-dir-filter" data-filter="BLOCKED">Diblokir (${blockedCount})</button>
+          </div>
+        </div>
+      </div>
+
+      ${
+        filtered.length === 0
+          ? `
+            <div class="empty-state compact">
+              <div class="fw-semibold">Belum ada akun Google terdaftar sesuai filter</div>
+              <div class="muted-sub">Warga yang login dan memilih rumah akan otomatis muncul di daftar ini agar Bendahara bisa meninjau atau mengeditnya.</div>
+            </div>
+          `
+          : `
+            <div class="table-responsive desktop-only-table">
+              <table class="saas-table">
+                <thead>
+                  <tr>
+                    <th>Rumah</th>
+                    <th>Nama Warga</th>
+                    <th>Email Google</th>
+                    <th>Status</th>
+                    <th class="text-right">Aksi Bendahara</th>
+                  </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
+            </div>
+            <div class="mobile-cards-list">${mobileCards}</div>
+          `
+      }
+    </div>
+  `;
+}
+
 export function renderResidentsDataTable({
   ledgerConfig,
   yearSummary,
+  allRegistrations = [],
   selectedYear,
   selectedMonth,
   search,
@@ -409,20 +611,44 @@ export function renderResidentsDataTable({
   ownedHouseId
 }) {
   const q = String(search || "").trim().toLowerCase();
+  const regsByHouse = new Map();
+  for (const reg of allRegistrations || []) {
+    if (!reg.houseId || reg.status === "blocked") continue;
+    const list = regsByHouse.get(reg.houseId) || [];
+    list.push(reg);
+    regsByHouse.set(reg.houseId, list);
+  }
+
   let rows = BlokD1Directory.orderedResidents(ledgerConfig).map(([id, name]) => {
     const phone = ledgerConfig?.residentPhones?.[id] || "";
-    const ownerEmail = ledgerConfig?.houseOwnerEmails?.[id] || "";
+    const legacyEmail = ledgerConfig?.houseOwnerEmails?.[id] || "";
     const ownerUid = ledgerConfig?.houseOwnerUids?.[id] || "";
+    const houseRegs = regsByHouse.get(id) || [];
+    const activeEmails = Array.from(
+      new Set([
+        ...houseRegs.map((r) => String(r.email || "").trim()).filter(Boolean),
+        ...(legacyEmail ? [legacyEmail] : [])
+      ])
+    );
     const paidMonths = Array.isArray(yearSummary?.duesMonths?.[id]) ? yearSummary.duesMonths[id].length : 0;
     const paidThisMonth = isHousePaidInYear(yearSummary, id, selectedMonth);
-    return { id, name, phone, ownerEmail, linked: Boolean(ownerUid), paidMonths, paidThisMonth };
+    return {
+      id,
+      name,
+      phone,
+      activeEmails,
+      ownerEmail: activeEmails.join(", "),
+      linked: Boolean(ownerUid) || houseRegs.length > 0,
+      paidMonths,
+      paidThisMonth
+    };
   });
 
   rows = rows.filter((r) => {
     if (filterAccount === "LINKED" && !r.linked) return false;
     if (filterAccount === "UNLINKED" && r.linked) return false;
     if (q) {
-      const hay = `${r.id} ${r.name} ${r.phone} ${r.ownerEmail}`.toLowerCase();
+      const hay = `${r.id} ${r.name} ${r.phone} ${isBendahara || ownedHouseId === r.id ? r.ownerEmail : ""}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -455,8 +681,8 @@ export function renderResidentsDataTable({
           <td>
             ${
               r.linked
-                ? `<span class="badge badge-success">${icon("user-check", "", 12)} Terverifikasi</span>`
-                : `<span class="badge badge-neutral">Belum Terikat</span>`
+                ? `<span class="badge badge-success">${icon("user-check", "", 12)} ${r.activeEmails.length > 1 ? `${r.activeEmails.length} Akun` : "Terdaftar"}</span>`
+                : `<span class="badge badge-neutral">Belum Daftar</span>`
             }
           </td>
           <td>
@@ -493,8 +719,9 @@ export function renderResidentsDataTable({
               <span class="house-badge">${escapeHtml(r.id)}</span>
               <span class="fw-semibold">${escapeHtml(r.name)}</span>
             </div>
-            <span class="badge ${r.linked ? "badge-success" : "badge-neutral"}">${r.linked ? "Terverifikasi" : "Belum Terikat"}</span>
+            <span class="badge ${r.linked ? "badge-success" : "badge-neutral"}">${r.linked ? "Terdaftar" : "Belum Daftar"}</span>
           </div>
+          ${r.ownerEmail && (isBendahara || isSelf) ? `<div class="muted-xs" style="margin-top:4px">${escapeHtml(r.ownerEmail)}</div>` : ""}
           <div class="row-between" style="margin-top:8px">
             <span class="muted-xs">${r.phone ? `WA: ${escapeHtml(r.phone)}` : "No. WA belum ada"} · Iuran ${selectedYear}: ${r.paidMonths}/12</span>
             <div class="row-gap-6">
@@ -517,8 +744,8 @@ export function renderResidentsDataTable({
           </div>
           <select class="input select-sm" id="resAccountSelect" aria-label="Filter status akun">
             <option value="ALL" ${filterAccount === "ALL" ? "selected" : ""}>Semua Status Akun</option>
-            <option value="LINKED" ${filterAccount === "LINKED" ? "selected" : ""}>Terverifikasi Google</option>
-            <option value="UNLINKED" ${filterAccount === "UNLINKED" ? "selected" : ""}>Belum Terikat Akun</option>
+            <option value="LINKED" ${filterAccount === "LINKED" ? "selected" : ""}>Sudah Terdaftar</option>
+            <option value="UNLINKED" ${filterAccount === "UNLINKED" ? "selected" : ""}>Belum Daftar Akun</option>
           </select>
         </div>
         <div class="table-toolbar-right">

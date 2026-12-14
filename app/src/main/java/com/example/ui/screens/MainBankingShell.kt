@@ -105,7 +105,9 @@ fun MainBankingShell(
   val isBootstrapping by viewModel.isBootstrapping.collectAsStateWithLifecycle()
   val bootstrapError by viewModel.bootstrapError.collectAsStateWithLifecycle()
   val hasLedgerAccess by viewModel.hasLedgerAccess.collectAsStateWithLifecycle()
-  val myAccessRequest by viewModel.myAccessRequestState.collectAsStateWithLifecycle()
+  val blockedRegistration by viewModel.blockedRegistration.collectAsStateWithLifecycle()
+  val myHouseRegistration by viewModel.myHouseRegistrationState.collectAsStateWithLifecycle()
+  val allRegistrations by viewModel.allRegistrationsState.collectAsStateWithLifecycle()
   val pendingAccessRequests by viewModel.pendingAccessRequestsState.collectAsStateWithLifecycle()
   val notificationSettings by viewModel.notificationSettingsState.collectAsStateWithLifecycle()
   val sessionRole by viewModel.sessionRole.collectAsStateWithLifecycle()
@@ -180,10 +182,9 @@ fun MainBankingShell(
     AccessRequestScreen(
       userEmail = viewModel.currentUserEmail,
       userDisplayName = viewModel.currentUserName,
-      myRequest = myAccessRequest,
+      blockedRegistration = blockedRegistration,
       isMutating = isMutating,
-      onSubmitRequest = viewModel::submitAccessRequest,
-      onCancelRequest = viewModel::cancelAccessRequest,
+      onRegisterHouse = viewModel::registerMyHouse,
       onRefreshAccess = { viewModel.bootstrap() },
       onSignOutGoogle = handleGoogleSignOut,
     )
@@ -218,6 +219,10 @@ fun MainBankingShell(
 
   val isTreasurer = ledgerConfig.isUserAuthorizedTreasurer(viewModel.currentUserId, viewModel.currentUserEmail)
   val ownedHouseId = ledgerConfig.ownedHouseIdFor(viewModel.currentUserId)
+  val resolvedResidentHouseId =
+    myHouseRegistration
+      ?.takeIf { it.isActive && it.houseId in com.example.data.BlokD1Directory.houseIds }
+      ?.houseId ?: ownedHouseId
 
   LaunchedEffect(isTreasurer) {
     AccessRequestNotifier.setTreasurerSessionActive(context, isTreasurer)
@@ -229,14 +234,30 @@ fun MainBankingShell(
     }
   }
 
-  LaunchedEffect(isTreasurer, ownedHouseId, ledgerConfig.residents) {
-    if (!isTreasurer && ownedHouseId == null) {
+  LaunchedEffect(
+    isTreasurer,
+    resolvedResidentHouseId,
+    myHouseRegistration?.status,
+    ledgerConfig.residents,
+  ) {
+    if (!isTreasurer && myHouseRegistration?.isBlocked == true) {
       viewModel.bootstrap()
-    } else if (!isTreasurer && ownedHouseId != null) {
-      val resolvedName = ledgerConfig.residents[ownedHouseId] ?: ownedHouseId
+    } else if (!isTreasurer && resolvedResidentHouseId != null) {
+      val resolvedName =
+        ledgerConfig.residents[resolvedResidentHouseId]
+          ?: myHouseRegistration?.residentName?.takeIf { it.isNotBlank() }
+          ?: resolvedResidentHouseId
       val current = sessionRole
-      if (current !is SessionRole.Warga || current.houseId != ownedHouseId || current.residentName != resolvedName) {
-        viewModel.loginAsWarga(ownedHouseId, resolvedName, ledgerConfig)
+      if (current !is SessionRole.Warga ||
+        current.houseId != resolvedResidentHouseId ||
+        current.residentName != resolvedName
+      ) {
+        viewModel.loginAsWarga(
+          houseId = resolvedResidentHouseId,
+          residentName = resolvedName,
+          ledgerConfig = ledgerConfig,
+          myRegistration = myHouseRegistration,
+        )
       }
     }
   }
@@ -335,6 +356,13 @@ fun MainBankingShell(
     }
 
   val isBendahara = sessionRole is SessionRole.Bendahara
+
+  LaunchedEffect(isBendahara, selectedYear, yearSummaryState) {
+    val ys = yearSummaryState
+    if (isBendahara && ys is UiState.Success) {
+      viewModel.syncPublicSummaryIfNeeded(selectedYear, ys.data.currentBalance)
+    }
+  }
 
   val shareText: () -> Unit = {
     ReportGenerator.shareTextReport(
@@ -539,6 +567,8 @@ fun MainBankingShell(
                   onDeleteTenantHistoryRecord = viewModel::deleteTenantHistoryRecord,
                   onUpdateSelfHousePhone = viewModel::updateSelfHousePhone,
                   onSyncDefaultDirectory = { viewModel.syncDefaultDirectoryToCloud() },
+                  myHouseRegistration = myHouseRegistration,
+                  allRegistrations = allRegistrations,
                 )
 
               2 ->
@@ -609,6 +639,11 @@ fun MainBankingShell(
                       }
                       onDone(res)
                     }
+                  },
+                  allRegistrations = allRegistrations,
+                  onSaveHouseRegistration = viewModel::saveHouseRegistrationByTreasurer,
+                  onDeleteHouseRegistration = { reg, onDone ->
+                    viewModel.deleteHouseRegistrationByTreasurer(reg, onDone)
                   },
                 )
             }

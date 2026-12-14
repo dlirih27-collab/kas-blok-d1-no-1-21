@@ -333,12 +333,24 @@ export function renderHouseDetailModal({
   selectedYear,
   selectedMonth,
   isBendahara,
-  currentUserId
+  currentUserId,
+  myHouseRegistration = null,
+  allRegistrations = []
 }) {
   const name = ledgerConfig.residents?.[houseId] || BlokD1Directory.defaultResidentMap[houseId] || houseId;
   const phone = ledgerConfig.residentPhones?.[houseId] || "";
-  const ownerEmail = ledgerConfig.houseOwnerEmails?.[houseId] || "";
-  const isOwnerSelf = Boolean(currentUserId && ledgerConfig.houseOwnerUids?.[houseId] === currentUserId);
+  const legacyEmail = ledgerConfig.houseOwnerEmails?.[houseId] || "";
+  const houseRegs = (allRegistrations || []).filter((r) => r.houseId === houseId && r.status !== "blocked");
+  const houseEmails = Array.from(
+    new Set([
+      ...houseRegs.map((r) => String(r.email || "").trim()).filter(Boolean),
+      ...(legacyEmail ? [legacyEmail] : [])
+    ])
+  );
+  const myActiveMatch = Boolean(
+    myHouseRegistration && myHouseRegistration.status !== "blocked" && myHouseRegistration.houseId === houseId
+  );
+  const isOwnerSelf = myActiveMatch || Boolean(currentUserId && ledgerConfig.houseOwnerUids?.[houseId] === currentUserId);
   const fee = Number(ledgerConfig.monthlyFee || BlokD1Directory.MONTHLY_FEE_IDR);
   const paidThisMonth = isHousePaidInYear(yearSummary, houseId, selectedMonth);
   const monthName = BlokD1Directory.monthNamesFull[selectedMonth - 1];
@@ -390,7 +402,12 @@ export function renderHouseDetailModal({
         <div>
           <span class="house-badge">${escapeHtml(houseId)}</span>
           <h3 style="margin-top:6px">${escapeHtml(name)}</h3>
-          <div class="muted-sub">${phone ? `WA: ${escapeHtml(phone)}` : "Nomor HP belum diisi"}${ownerEmail && (isBendahara || isOwnerSelf) ? ` · Akun: ${escapeHtml(ownerEmail)}` : ""}</div>
+          <div class="muted-sub">${phone ? `WA: ${escapeHtml(phone)}` : "Nomor HP belum diisi"}</div>
+          ${
+            houseEmails.length > 0 && (isBendahara || isOwnerSelf)
+              ? `<div class="muted-xs" style="margin-top:2px">Email Terdaftar (${houseEmails.length}): ${escapeHtml(houseEmails.join(", "))}</div>`
+              : ""
+          }
         </div>
         <button type="button" class="icon-btn-sm" data-action="close-modal" aria-label="Tutup">${icon("x", "", 16)}</button>
       </div>
@@ -541,6 +558,67 @@ export function renderEditPaymentModal(paymentInfo, hasQris) {
         <div class="modal-actions">
           <button type="button" class="btn btn-outline" data-action="close-modal">Batal</button>
           <button type="submit" class="btn btn-primary">Simpan</button>
+        </div>
+      </form>
+    </div>
+  `;
+}
+
+export function renderHouseRegistrationFormModal({ existing = null }) {
+  const isEdit = Boolean(existing);
+  const selectedHouse = existing?.houseId || "D1-01";
+  const status = existing?.status === "blocked" ? "blocked" : "active";
+  const houseOptions = BlokD1Directory.houseIds
+    .map((h) => {
+      const occupant = BlokD1Directory.defaultResidentMap[h] || h;
+      return `<option value="${h}" ${h === selectedHouse ? "selected" : ""}>${h} — ${escapeHtml(occupant)}</option>`;
+    })
+    .join("");
+
+  return `
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h3>${isEdit ? "Edit Data Akun Warga" : "Tambah Email Warga Terdaftar"}</h3>
+          <div class="muted-sub">Bendahara dapat mengubah nomor rumah, email, nama, catatan, atau memblokir akun.</div>
+        </div>
+        <button type="button" class="icon-btn-sm" data-action="close-modal" aria-label="Tutup">${icon("x", "", 16)}</button>
+      </div>
+      <form id="houseRegForm" class="stack-12">
+        <input type="hidden" name="docId" value="${escapeHtml(existing?.docId || existing?.id || "")}" />
+        <input type="hidden" name="userId" value="${escapeHtml(existing?.userId || "")}" />
+
+        <label class="field-group">
+          <span class="field-label">Alamat Email Google</span>
+          <input type="email" name="email" class="input" required maxlength="160" value="${escapeHtml(existing?.email || "")}" placeholder="contoh@gmail.com" />
+        </label>
+
+        <label class="field-group">
+          <span class="field-label">Nama Warga / Anggota Keluarga</span>
+          <input type="text" name="residentName" class="input" required minlength="2" maxlength="40" value="${escapeHtml(existing?.residentName || "")}" placeholder="Nama penghuni" />
+        </label>
+
+        <label class="field-group">
+          <span class="field-label">Nomor Rumah (D1-01 s/d D1-21)</span>
+          <select name="houseId" class="input">${houseOptions}</select>
+        </label>
+
+        <label class="field-group">
+          <span class="field-label">Status Akses Akun</span>
+          <select name="status" class="input">
+            <option value="active" ${status === "active" ? "selected" : ""}>Aktif (Boleh Masuk Kas)</option>
+            <option value="blocked" ${status === "blocked" ? "selected" : ""}>Diblokir (Cabut Akses)</option>
+          </select>
+        </label>
+
+        <label class="field-group">
+          <span class="field-label">Catatan Bendahara (Opsional)</span>
+          <input type="text" name="note" class="input" maxlength="200" value="${escapeHtml(existing?.note || "")}" placeholder="Misal: Istri Pak Wahyu / Pengontrak" />
+        </label>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" data-action="close-modal">Batal</button>
+          <button type="submit" class="btn btn-primary">${isEdit ? "Simpan Perubahan" : "Tambahkan Email"}</button>
         </div>
       </form>
     </div>
@@ -781,7 +859,7 @@ export function renderSimpleTreasurerModals(type, ctx) {
     return `
       <div class="modal-card">
         <div class="modal-head">
-          <h3>Notifikasi Persetujuan Warga</h3>
+          <h3>Notifikasi Warga Masuk</h3>
           <button type="button" class="icon-btn-sm" data-action="close-modal" aria-label="Tutup">${icon("x", "", 16)}</button>
         </div>
         <div class="stack-12">

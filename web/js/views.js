@@ -13,7 +13,9 @@ import {
   renderIncomeExpenseBarChartHtml
 } from "./charts.js";
 import {
+  combineHouseRegistrations,
   renderFullTransactionsTable,
+  renderHouseRegistrationsDirectoryCard,
   renderRecentTransactionsTable,
   renderResidentsDataTable
 } from "./tables.js";
@@ -42,7 +44,9 @@ function getRoleMeta(state) {
   const isTreasurer = isUserAuthorizedTreasurer(config, state.user?.uid, state.user?.email);
   const isBendahara = state.sessionRole?.kind === "bendahara" && isTreasurer;
   const roleName = isBendahara ? (isAdmin ? "Admin" : "Bendahara") : `Warga ${state.sessionRole?.houseId || ""}`.trim();
-  const ownedHouse = ownedHouseIdFor(config, state.user?.uid) || state.sessionRole?.houseId || null;
+  const activeRegHouse =
+    state.myHouseRegistration?.status === "active" ? state.myHouseRegistration.houseId : null;
+  const ownedHouse = activeRegHouse || ownedHouseIdFor(config, state.user?.uid) || state.sessionRole?.houseId || null;
   return { isAdmin, isTreasurer, isBendahara, roleName, ownedHouse };
 }
 
@@ -51,6 +55,15 @@ export function renderAuthScreenView(state) {
     ? `<div class="alert-danger">${icon("alert-triangle", "", 16)} <span>${escapeHtml(state.authError)}</span></div>`
     : "";
   const busy = state.authBusy;
+  const pub = state.publicSummary;
+  const pubLoading = pub === undefined;
+  const pubYear = pub?.currentYear || state.selectedYear || new Date().getFullYear();
+  const pubBalanceText = pubLoading
+    ? "Memuat saldo..."
+    : pub
+      ? CurrencyFormat.formatRupiah(pub.currentBalance)
+      : "Belum tersinkron";
+
   return `
     <div class="auth-page">
       <div class="auth-card">
@@ -59,7 +72,19 @@ export function renderAuthScreenView(state) {
           <div>
             <div class="badge badge-navy" style="margin-bottom:6px">Blok D1 Financial SaaS</div>
             <h1 class="auth-title">Kas Warga Blok D1 No. 1–21</h1>
-            <p class="auth-subtitle">Sistem administrasi kas warga transparan, real-time, dan tersinkron dengan aplikasi Android.</p>
+            <p class="auth-subtitle">Transparansi saldo kas warga Blok D1, real-time antara Web & Aplikasi Android.</p>
+          </div>
+        </div>
+
+        <div class="auth-balance-card">
+          <div class="auth-balance-head">
+            <span class="auth-balance-label">SALDO KAS SAAT INI</span>
+            <span class="auth-balance-year">Tahun ${escapeHtml(String(pubYear))}</span>
+          </div>
+          <div class="auth-balance-value">${escapeHtml(pubBalanceText)}</div>
+          <div class="auth-balance-prompt">
+            ${icon("lock", "", 15)}
+            <span>Ingin melihat rincian dana, mutasi transaksi, dan status iuran? <strong>Harap Login</strong> dengan akun Google Anda.</span>
           </div>
         </div>
 
@@ -67,15 +92,8 @@ export function renderAuthScreenView(state) {
           <div class="auth-feature-item">
             <span class="icon-badge is-navy">${icon("shield", "", 17)}</span>
             <div>
-              <div class="fw-semibold">Terverifikasi Akun Google & PIN</div>
-              <div class="muted-xs">Hak akses terpisah ketat antara Admin, Bendahara, dan Warga D1-01 s/d D1-21.</div>
-            </div>
-          </div>
-          <div class="auth-feature-item">
-            <span class="icon-badge is-success">${icon("refresh-cw", "", 17)}</span>
-            <div>
-              <div class="fw-semibold">Satu Server Data Real-Time</div>
-              <div class="muted-xs">Setiap transaksi, bukti struk, iuran, dan pengumuman langsung sinkron Web & APK.</div>
+              <div class="fw-semibold">Akses Instan Warga Blok D1</div>
+              <div class="muted-xs">Setelah login Google, pilih nomor rumah sekali untuk langsung masuk kas. Boleh lebih dari 1 email per rumah.</div>
             </div>
           </div>
         </div>
@@ -83,7 +101,7 @@ export function renderAuthScreenView(state) {
         ${errHtml}
 
         <button type="button" class="btn btn-primary btn-lg btn-block" data-action="google-signin" ${busy ? "disabled" : ""}>
-          ${icon("lock", "", 17)} ${busy ? "Memproses Masuk Google..." : "Masuk dengan Akun Google"}
+          ${icon("lock", "", 17)} ${busy ? "Memproses Login Google..." : "Login Google · Lihat Rincian Dana"}
         </button>
 
         ${(() => {
@@ -118,10 +136,10 @@ export function renderAuthScreenView(state) {
 }
 
 export function renderAccessRequestView(state) {
-  const req = state.myAccessRequest;
-  const showPending = req && req.status === "pending" && !state.editingAccessRequest;
-  const selectedHouse = state.reqHouseId || req?.requestedHouseId || "";
-  const reqName = state.reqName ?? (req?.requesterName || state.user?.displayName || "");
+  const isBlocked = state.accessStatus === "blocked";
+  const reg = state.blockedRegistration || state.myHouseRegistration;
+  const selectedHouse = state.reqHouseId || reg?.houseId || "";
+  const reqName = state.reqName ?? (reg?.residentName || state.user?.displayName || "");
 
   const houseCards = BlokD1Directory.houseIds
     .map((id) => {
@@ -142,7 +160,7 @@ export function renderAccessRequestView(state) {
         <div class="row-gap-12">
           <img src="./assets/logo_blok_d1.png" alt="Logo" class="avatar-42" />
           <div>
-            <div class="h2-title">Verifikasi Warga Blok D1</div>
+            <div class="h2-title">${isBlocked ? "Akses Akun Dibatasi" : "Pilih Rumah Blok D1"}</div>
             <div class="muted-sub">${escapeHtml(state.user?.email || "")}</div>
           </div>
         </div>
@@ -153,37 +171,32 @@ export function renderAccessRequestView(state) {
       </div>
 
       ${
-        showPending
+        isBlocked
           ? `
-        <div class="card stack-14" style="border-color:var(--warning)">
+        <div class="card stack-14" style="border-color:var(--danger)">
           <div class="row-gap-12">
-            <span class="icon-badge is-warning">${icon("clock", "", 18)}</span>
+            <span class="icon-badge is-danger">${icon("alert-triangle", "", 18)}</span>
             <div>
-              <div class="h3-title">Menunggu Persetujuan Bendahara</div>
-              <div class="muted-sub">Rumah ${escapeHtml(req.requestedHouseId)} · ${escapeHtml(req.requesterName)}</div>
+              <div class="h3-title text-danger">Akses Akun Anda Diblokir oleh Bendahara</div>
+              <div class="muted-sub">Rumah tercatat: ${escapeHtml(reg?.houseId || "-")} · ${escapeHtml(reg?.email || state.user?.email || "")}</div>
             </div>
           </div>
-          <p class="body-muted">Permintaan akses Anda sedang menunggu peninjauan Bendahara. Halaman ini akan terbuka otomatis setelah disetujui.</p>
+          ${reg?.note ? `<div class="info-banner">Catatan Bendahara: <strong>${escapeHtml(reg.note)}</strong></div>` : ""}
+          <p class="body-muted">Untuk membuka kembali akses buku kas dan rincian dana, silakan hubungi Bendahara Blok D1.</p>
           <div class="row-gap-8 flex-wrap">
-            <button type="button" class="btn btn-primary" data-action="refresh-access">${icon("refresh-cw", "", 15)} Periksa Status</button>
-            <button type="button" class="btn btn-outline" data-action="edit-access-req">Ubah Data</button>
-            <button type="button" class="btn btn-danger-outline" data-action="confirm-cancel-access">Batalkan Pengajuan</button>
+            <button type="button" class="btn btn-primary" data-action="refresh-access">${icon("refresh-cw", "", 15)} Periksa Status Lagi</button>
+            <button type="button" class="btn btn-outline" data-action="signout">Keluar Akun</button>
           </div>
         </div>
       `
           : `
-        ${
-          req?.status === "rejected"
-            ? `<div class="alert-danger">${icon("alert-triangle", "", 16)} <span>Permintaan sebelumnya ditolak${req.reviewNote ? `: ${escapeHtml(req.reviewNote)}` : "."}</span></div>`
-            : ""
-        }
         <form id="accessRequestForm" class="card stack-14">
           <div>
-            <div class="h3-title">Pilih Nomor Rumah Blok D1</div>
-            <div class="muted-sub">Akun Google Anda akan dikaitkan ke 1 rumah setelah disetujui Bendahara.</div>
+            <div class="h3-title">Pilih Nomor Rumah Sekali, Langsung Masuk Kas</div>
+            <div class="muted-sub">Tidak perlu menunggu persetujuan. Satu rumah boleh didaftarkan lebih dari satu email Google (misal suami, istri, atau anggota keluarga lain).</div>
           </div>
           <label class="field-group">
-            <span class="field-label">Nama Penghuni / Kepala Keluarga</span>
+            <span class="field-label">Nama Penghuni / Anggota Keluarga</span>
             <input type="text" name="residentName" class="input" required minlength="2" maxlength="40" value="${escapeHtml(reqName)}" placeholder="Masukkan nama panggilan / KK" />
           </label>
           <div class="field-group">
@@ -191,7 +204,7 @@ export function renderAccessRequestView(state) {
             <div class="house-pick-grid">${houseCards}</div>
           </div>
           <button type="submit" class="btn btn-primary btn-block" ${!selectedHouse || state.mutating ? "disabled" : ""}>
-            Ajukan Akses ke Bendahara
+            ${state.mutating ? "Menyimpan & Membuka Kas..." : "Simpan Rumah & Masuk Kas"}
           </button>
         </form>
       `
@@ -203,7 +216,9 @@ export function renderAccessRequestView(state) {
 export function renderHouseLoginView(state) {
   const config = state.ledgerConfig || {};
   const isTreasurer = isUserAuthorizedTreasurer(config, state.user?.uid, state.user?.email);
-  const ownedHouse = ownedHouseIdFor(config, state.user?.uid);
+  const activeRegHouse =
+    state.myHouseRegistration?.status === "active" ? state.myHouseRegistration.houseId : null;
+  const ownedHouse = activeRegHouse || ownedHouseIdFor(config, state.user?.uid);
   const tab = isTreasurer ? state.loginTab || "bendahara" : "warga";
   const ordered = BlokD1Directory.orderedResidents(config);
   const q = (state.loginSearch || "").trim().toLowerCase();
@@ -779,7 +794,15 @@ function renderTransaksiPage(state, meta) {
 function renderWargaPage(state, meta) {
   const config = state.ledgerConfig || {};
   const summary = state.yearSummary || {};
-  const linkedCount = BlokD1Directory.houseIds.filter((id) => Boolean(config.houseOwnerUids?.[id])).length;
+  const allRegs = state.allRegistrations || [];
+  const combinedRegs = combineHouseRegistrations(config, allRegs);
+  const activeCombinedCount = combinedRegs.filter((r) => r.status !== "blocked").length;
+  const coveredHousesCount = new Set(combinedRegs.filter((r) => r.status !== "blocked").map((r) => r.houseId)).size;
+  const linkedHousesCount = BlokD1Directory.houseIds.filter(
+    (id) =>
+      Boolean(config.houseOwnerUids?.[id]) ||
+      allRegs.some((r) => r.houseId === id && r.status !== "blocked")
+  ).length;
   const phoneCount = BlokD1Directory.houseIds.filter((id) => Boolean(config.residentPhones?.[id])).length;
   const historyList = state.tenantHistory || [];
 
@@ -788,14 +811,19 @@ function renderWargaPage(state, meta) {
       <div class="page-head-row">
         <div>
           <h2 class="page-title">Direktori Warga Blok D1 (No. 1–21)</h2>
-          <p class="page-sub">Data penghuni terdaftar, nomor WhatsApp, dan verifikasi akun Google warga</p>
+          <p class="page-sub">${meta.isBendahara ? "Kelola daftar email Google terdaftar, nomor rumah, kontak WhatsApp, dan penghuni." : "Data penghuni terdaftar dan nomor WhatsApp warga Blok D1."}</p>
         </div>
         ${
           meta.isBendahara
             ? `
             <div class="row-gap-8 flex-wrap">
               <button type="button" class="btn btn-outline btn-sm" data-action="sync-directory">${icon("refresh-cw", "", 15)} Sinkron Kontak Default</button>
-              <button type="button" class="btn btn-primary btn-sm" data-action="open-approvals">${icon("user-check", "", 15)} Persetujuan (${state.pendingAccessRequests.length})</button>
+              <button type="button" class="btn btn-primary btn-sm" data-action="open-add-reg">${icon("plus", "", 15)} Tambah Email Warga</button>
+              ${
+                state.pendingAccessRequests.length > 0
+                  ? `<button type="button" class="btn btn-outline btn-sm" data-action="open-approvals">${icon("user-check", "", 15)} Pengajuan Lama (${state.pendingAccessRequests.length})</button>`
+                  : ""
+              }
             </div>
           `
             : ""
@@ -804,14 +832,14 @@ function renderWargaPage(state, meta) {
 
       <div class="kpi-grid-3">
         <div class="kpi-card">
-          <div class="kpi-label">Total Rumah Terdaftar</div>
+          <div class="kpi-label">Total Rumah Blok D1</div>
           <div class="kpi-value">21 <span class="kpi-unit">Rumah</span></div>
           <div class="muted-xs">Blok D1-01 s/d D1-21</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Akun Google Terverifikasi</div>
-          <div class="kpi-value text-success">${linkedCount} <span class="kpi-unit">/ 21</span></div>
-          <div class="muted-xs">Disetujui Bendahara</div>
+          <div class="kpi-label">${meta.isBendahara ? "Email Google Terdaftar" : "Rumah Terhubung Akun"}</div>
+          <div class="kpi-value text-success">${meta.isBendahara ? `${activeCombinedCount} <span class="kpi-unit">Akun</span>` : `${linkedHousesCount} <span class="kpi-unit">/ 21</span>`}</div>
+          <div class="muted-xs">${meta.isBendahara ? `${coveredHousesCount}/21 rumah · Boleh multi-email/rumah` : "Akun Google warga aktif"}</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Kontak WhatsApp Aktif</div>
@@ -820,9 +848,21 @@ function renderWargaPage(state, meta) {
         </div>
       </div>
 
+      ${
+        meta.isBendahara
+          ? renderHouseRegistrationsDirectoryCard({
+              ledgerConfig: config,
+              allRegistrations: allRegs,
+              search: state.regDirSearch || "",
+              statusFilter: state.regDirFilter || "ALL"
+            })
+          : ""
+      }
+
       ${renderResidentsDataTable({
         ledgerConfig: config,
         yearSummary: summary,
+        allRegistrations: allRegs,
         selectedYear: state.selectedYear,
         selectedMonth: state.selectedMonth,
         search: state.resSearch || "",
@@ -1226,12 +1266,28 @@ function renderPengaturanPage(state, meta) {
           </div>
         </div>
         <div class="settings-list">
-          <button type="button" class="settings-row" data-action="open-approvals">
-            <div><div class="fw-semibold">Persetujuan Akses Warga Baru</div><div class="muted-xs">${state.pendingAccessRequests.length} permintaan menunggu tinjauan</div></div>
-            ${icon("chevron-right", "", 16)}
-          </button>
+          ${(() => {
+            const combinedRegs = combineHouseRegistrations(config, state.allRegistrations || []);
+            const activeCount = combinedRegs.filter((r) => r.status !== "blocked").length;
+            return `
+              <button type="button" class="settings-row" data-action="goto-page" data-page="warga">
+                <div><div class="fw-semibold">Daftar Email & Rumah Terdaftar</div><div class="muted-xs">${combinedRegs.length} email terdaftar (${activeCount} aktif) · Lihat & edit penuh</div></div>
+                ${icon("chevron-right", "", 16)}
+              </button>
+            `;
+          })()}
+          ${
+            state.pendingAccessRequests.length > 0
+              ? `
+                <button type="button" class="settings-row" data-action="open-approvals">
+                  <div><div class="fw-semibold">Antrian Pengajuan Lama</div><div class="muted-xs">${state.pendingAccessRequests.length} permintaan lama menunggu tinjauan</div></div>
+                  ${icon("chevron-right", "", 16)}
+                </button>
+              `
+              : ""
+          }
           <button type="button" class="settings-row" data-action="open-simple-modal" data-modal="ntfy-settings">
-            <div><div class="fw-semibold">Notifikasi Persetujuan Warga (ntfy & Browser)</div><div class="muted-xs">${state.notificationSettings?.ntfyEnabled && state.notificationSettings?.ntfyTopic ? "ntfy instan aktif" : "ntfy belum aktif"} · ${typeof Notification !== "undefined" && Notification.permission === "granted" ? "Browser aktif" : "Browser belum aktif"}</div></div>
+            <div><div class="fw-semibold">Notifikasi Warga Masuk (ntfy & Browser)</div><div class="muted-xs">${state.notificationSettings?.ntfyEnabled && state.notificationSettings?.ntfyTopic ? "ntfy instan aktif" : "ntfy belum aktif"} · ${typeof Notification !== "undefined" && Notification.permission === "granted" ? "Browser aktif" : "Browser belum aktif"}</div></div>
             ${icon("chevron-right", "", 16)}
           </button>
           <button type="button" class="settings-row" data-action="open-edit-payment">

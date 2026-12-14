@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,14 +29,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.HourglassTop
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -49,9 +45,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,10 +62,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.AccessRequest
 import com.example.data.BlokD1Directory
-import com.example.ui.theme.Amber100
-import com.example.ui.theme.Amber600
+import com.example.data.HouseRegistration
 import com.example.ui.theme.BankingNumberStyle
 import com.example.ui.theme.Coral600
 import com.example.ui.theme.Emerald100
@@ -82,33 +74,17 @@ import com.example.ui.theme.Emerald900
 fun AccessRequestScreen(
   userEmail: String?,
   userDisplayName: String?,
-  myRequest: AccessRequest?,
+  blockedRegistration: HouseRegistration? = null,
   isMutating: Boolean,
-  onSubmitRequest: (houseId: String, residentName: String, onDone: (Result<Unit>) -> Unit) -> Unit,
-  onCancelRequest: (onDone: (Result<Unit>) -> Unit) -> Unit,
+  onRegisterHouse: (houseId: String, residentName: String, onDone: (Result<Unit>) -> Unit) -> Unit,
   onRefreshAccess: () -> Unit,
   onSignOutGoogle: () -> Unit,
 ) {
-  var isEditing by remember { mutableStateOf(false) }
-  var selectedHouseId by remember(myRequest?.requestedHouseId) {
-    mutableStateOf(myRequest?.requestedHouseId?.takeIf { it in BlokD1Directory.houseIds } ?: "")
-  }
-  var residentName by remember(myRequest?.requesterName, userDisplayName) {
-    mutableStateOf(
-      myRequest?.requesterName?.takeIf { it.isNotBlank() }
-        ?: userDisplayName?.takeIf { it.isNotBlank() }
-        ?: ""
-    )
+  var selectedHouseId by remember { mutableStateOf("") }
+  var residentName by remember(userDisplayName) {
+    mutableStateOf(userDisplayName?.takeIf { it.isNotBlank() } ?: "")
   }
   var formError by remember { mutableStateOf<String?>(null) }
-
-  LaunchedEffect(myRequest?.status) {
-    if (myRequest?.isApproved == true) {
-      onRefreshAccess()
-    }
-  }
-
-  val showPendingCard = myRequest != null && myRequest.isPending && !isEditing
 
   Box(
     modifier =
@@ -152,7 +128,9 @@ fun AccessRequestScreen(
           }
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "Verifikasi Warga Blok D1",
+              text =
+                if (blockedRegistration != null) "Akses Akun Dibatasi"
+                else "Pilih Rumah Blok D1",
               style = MaterialTheme.typography.headlineSmall,
               color = MaterialTheme.colorScheme.onBackground,
             )
@@ -177,7 +155,7 @@ fun AccessRequestScreen(
         }
       }
 
-      if (showPendingCard && myRequest != null) {
+      if (blockedRegistration != null) {
         Column(
           modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
           verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -188,8 +166,8 @@ fun AccessRequestScreen(
             modifier =
               Modifier
                 .fillMaxWidth()
-                .border(1.5.dp, Amber600.copy(alpha = 0.65f), RoundedCornerShape(22.dp))
-                .testTag("pending_approval_card"),
+                .border(1.5.dp, Coral600.copy(alpha = 0.65f), RoundedCornerShape(22.dp))
+                .testTag("blocked_registration_card"),
           ) {
             Column(
               modifier = Modifier.padding(20.dp),
@@ -200,25 +178,25 @@ fun AccessRequestScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
               ) {
                 Surface(
-                  color = Amber100,
+                  color = Coral600.copy(alpha = 0.14f),
                   shape = CircleShape,
                   modifier = Modifier.size(48.dp),
                 ) {
                   Icon(
-                    imageVector = Icons.Default.HourglassTop,
+                    imageVector = Icons.Default.Block,
                     contentDescription = null,
-                    tint = Amber600,
+                    tint = Coral600,
                     modifier = Modifier.padding(12.dp),
                   )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                   Text(
-                    text = "Menunggu Persetujuan Bendahara",
+                    text = "Akses Dinonaktifkan oleh Bendahara",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                   )
                   Text(
-                    text = "Permintaan akses rumah Anda sedang ditinjau.",
+                    text = "Hubungi Bendahara Blok D1 apabila akun Anda perlu diaktifkan kembali.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -235,44 +213,27 @@ fun AccessRequestScreen(
                   verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                   Text(
-                    text = "Rumah Diajukan: ${myRequest.requestedHouseId}",
+                    text = "Rumah Tercatat: ${blockedRegistration.houseId}",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                   )
                   Text(
-                    text = "Nama Penghuni: ${myRequest.requesterName}",
+                    text = "Nama: ${blockedRegistration.residentName}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                   Text(
-                    text = "Email Google: ${myRequest.requesterEmail}",
+                    text = "Email Google: ${blockedRegistration.email}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
-                }
-              }
-
-              Surface(
-                color = Emerald100.copy(alpha = 0.65f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Row(
-                  modifier = Modifier.padding(12.dp),
-                  horizontalArrangement = Arrangement.spacedBy(10.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = null,
-                    tint = Emerald900,
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Text(
-                    text = "Demi keamanan privasi warga, laporan kas dan daftar nomor HP baru terbuka otomatis setelah Bendahara menyetujui pengajuan Anda.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Emerald900,
-                  )
+                  if (blockedRegistration.note.isNotBlank()) {
+                    Text(
+                      text = "Catatan Bendahara: ${blockedRegistration.note}",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = Coral600,
+                    )
+                  }
                 }
               }
 
@@ -284,69 +245,23 @@ fun AccessRequestScreen(
               ) {
                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Periksa Status Sekarang")
+                Text("Periksa Status Akses")
               }
 
               OutlinedButton(
-                onClick = { isEditing = true },
+                onClick = onSignOutGoogle,
                 enabled = !isMutating,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("edit_pending_request_button"),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
               ) {
-                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Ubah Nomor Rumah / Nama")
-              }
-
-              TextButton(
-                onClick = {
-                  onCancelRequest { res ->
-                    res.onFailure { formError = it.localizedMessage }
-                  }
-                },
-                enabled = !isMutating,
-                modifier = Modifier.align(Alignment.CenterHorizontally).testTag("cancel_access_request_button"),
-              ) {
-                Text("Batalkan Pengajuan", color = Coral600)
+                Text("Keluar Akun Google")
               }
             }
           }
         }
       } else {
-        AnimatedVisibility(visible = myRequest?.isRejected == true) {
-          Surface(
-            color = Coral600.copy(alpha = 0.12f),
-            shape = RoundedCornerShape(14.dp),
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .border(1.dp, Coral600.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
-          ) {
-            Row(
-              modifier = Modifier.padding(12.dp),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Icon(Icons.Default.Warning, contentDescription = null, tint = Coral600)
-              Column {
-                Text(
-                  text = "Pengajuan Sebelumnya Ditolak / Dicabut",
-                  style = MaterialTheme.typography.labelLarge,
-                  color = Coral600,
-                )
-                val note =
-                  myRequest?.reviewNote?.takeIf { it.isNotBlank() }
-                    ?: "Silakan pastikan nomor rumah sudah benar lalu ajukan kembali."
-                Text(
-                  text = note,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
-              }
-            }
-          }
-        }
-
         Surface(
           color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
           shape = RoundedCornerShape(14.dp),
@@ -364,7 +279,7 @@ fun AccessRequestScreen(
               modifier = Modifier.size(20.dp),
             )
             Text(
-              text = "Pilih nomor rumah Anda di Blok D1 dan tunggu persetujuan Bendahara. Setelah disetujui, rumah akan terkunci ke email Google Anda.",
+              text = "Pilih nomor rumah Anda sekali saja untuk langsung masuk melihat rincian Kas Blok D1. Satu nomor rumah boleh didaftarkan lebih dari 1 email Google keluarga.",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
@@ -462,57 +377,41 @@ fun AccessRequestScreen(
           )
         }
 
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Button(
+          onClick = {
+            val cleanName = residentName.trim()
+            if (cleanName.length < 2) {
+              formError = "Masukkan nama penghuni minimal 2 karakter."
+              return@Button
+            }
+            if (selectedHouseId !in BlokD1Directory.houseIds) {
+              formError = "Ketuk salah satu nomor rumah (D1-01 s/d D1-21)."
+              return@Button
+            }
+            onRegisterHouse(selectedHouseId, cleanName) { res ->
+              res.onFailure {
+                formError = it.localizedMessage ?: "Gagal menyimpan nomor rumah."
+              }
+            }
+          },
+          enabled = !isMutating,
+          shape = RoundedCornerShape(14.dp),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .height(52.dp)
+              .testTag("submit_house_registration_button"),
         ) {
-          if (isEditing) {
-            OutlinedButton(
-              onClick = { isEditing = false },
-              enabled = !isMutating,
-              shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.weight(0.4f).height(52.dp),
-            ) {
-              Text("Batal")
-            }
-          }
-          Button(
-            onClick = {
-              val cleanName = residentName.trim()
-              if (cleanName.length < 2) {
-                formError = "Masukkan nama penghuni minimal 2 karakter."
-                return@Button
-              }
-              if (selectedHouseId !in BlokD1Directory.houseIds) {
-                formError = "Ketuk salah satu nomor rumah (D1-01 s/d D1-21)."
-                return@Button
-              }
-              onSubmitRequest(selectedHouseId, cleanName) { res ->
-                res.fold(
-                  onSuccess = { isEditing = false },
-                  onFailure = { formError = it.localizedMessage ?: "Gagal mengirim pengajuan." },
-                )
-              }
-            },
-            enabled = !isMutating,
-            shape = RoundedCornerShape(14.dp),
-            modifier =
-              Modifier
-                .weight(if (isEditing) 0.6f else 1f)
-                .height(52.dp)
-                .testTag("submit_access_request_button"),
-          ) {
-            if (isMutating) {
-              CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                color = MaterialTheme.colorScheme.onPrimary,
-                strokeWidth = 2.dp,
-              )
-              Spacer(Modifier.width(8.dp))
-              Text("Mengirim...")
-            } else {
-              Text("Ajukan Akses ke Bendahara")
-            }
+          if (isMutating) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(20.dp),
+              color = MaterialTheme.colorScheme.onPrimary,
+              strokeWidth = 2.dp,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("Menyimpan...")
+          } else {
+            Text("Simpan Rumah & Masuk Kas")
           }
         }
       }

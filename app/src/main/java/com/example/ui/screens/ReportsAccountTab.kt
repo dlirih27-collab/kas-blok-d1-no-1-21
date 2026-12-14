@@ -96,6 +96,7 @@ import androidx.core.content.ContextCompat
 import com.example.data.AccessRequest
 import com.example.data.AppUpdateInfo
 import com.example.data.BlokD1Directory
+import com.example.data.HouseRegistration
 import com.example.data.LedgerConfig
 import com.example.data.MonthlyTransactionsDoc
 import com.example.data.NotificationSettings
@@ -107,6 +108,7 @@ import com.example.ui.components.AppVersionCard
 import com.example.ui.components.DeleteAccountConfirmDialog
 import com.example.ui.components.EditAppUpdateDialog
 import com.example.ui.components.EditPaymentInfoDialog
+import com.example.ui.components.HouseRegistrationsDirectoryDialog
 import com.example.ui.components.MonthlyCashflowBarChart
 import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.components.TreasuryDonutChartCard
@@ -180,6 +182,17 @@ fun ReportsAccountTab(
   onSaveNotificationSettings: (enabled: Boolean, topic: String, onDone: (Result<Unit>) -> Unit) -> Unit = { _, _, cb -> cb(Result.success(Unit)) },
   onTestNtfyNotification: (topic: String, onDone: (Result<Unit>) -> Unit) -> Unit = { _, cb -> cb(Result.success(Unit)) },
   onDeleteAccount: (onDone: (Result<Unit>) -> Unit) -> Unit = { it(Result.success(Unit)) },
+  allRegistrations: List<HouseRegistration> = emptyList(),
+  onSaveHouseRegistration: (
+    docId: String?,
+    email: String,
+    houseId: String,
+    residentName: String,
+    status: String,
+    note: String,
+    onDone: (Result<Unit>) -> Unit,
+  ) -> Unit = { _, _, _, _, _, _, cb -> cb(Result.success(Unit)) },
+  onDeleteHouseRegistration: (HouseRegistration, onDone: (Result<Unit>) -> Unit) -> Unit = { _, cb -> cb(Result.success(Unit)) },
 ) {
   val context = LocalContext.current
   val isBendahara = sessionRole is SessionRole.Bendahara
@@ -197,6 +210,7 @@ fun ReportsAccountTab(
   var showTreasurerMgmtDialog by remember { mutableStateOf(false) }
   var showAppUpdateDialog by remember { mutableStateOf(false) }
   var showAccessApprovalDialog by remember { mutableStateOf(false) }
+  var showRegistrationsDialog by remember { mutableStateOf(false) }
   var showAccessNotifDialog by remember { mutableStateOf(false) }
   var showPrivacyDialog by remember { mutableStateOf(false) }
   var showDeleteAccountDialog by remember { mutableStateOf(false) }
@@ -260,6 +274,20 @@ fun ReportsAccountTab(
   val monthIncome = yearSummary.monthlyIncome[selectedMonth.toString()] ?: 0L
   val monthExpense = yearSummary.monthlyExpense[selectedMonth.toString()] ?: 0L
   val paymentInfo = remember(ledgerConfig) { ledgerConfig.parsedPaymentInfo() }
+  val totalRegisteredAccounts =
+    remember(allRegistrations, ledgerConfig) {
+      val existingUids = allRegistrations.map { it.userId.ifBlank { it.docId } }.toSet()
+      val legacyExtras =
+        ledgerConfig.houseOwnerUids.values.count { uid -> uid.isNotBlank() && uid !in existingUids }
+      allRegistrations.size + legacyExtras
+    }
+  val activeRegisteredAccounts =
+    remember(allRegistrations, ledgerConfig) {
+      val existingUids = allRegistrations.map { it.userId.ifBlank { it.docId } }.toSet()
+      val legacyExtras =
+        ledgerConfig.houseOwnerUids.values.count { uid -> uid.isNotBlank() && uid !in existingUids }
+      allRegistrations.count { it.isActive } + legacyExtras
+    }
 
   LazyColumn(
     modifier = Modifier.fillMaxSize().testTag("reports_tab"),
@@ -497,11 +525,11 @@ fun ReportsAccountTab(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
                 XeroQueueTile(
-                  title = "Persetujuan",
-                  value = "${pendingAccessRequests.size} Antri",
-                  highlightBg = if (pendingAccessRequests.isNotEmpty()) JagoGoldSoft else MaterialTheme.colorScheme.surfaceVariant,
-                  highlightFg = if (pendingAccessRequests.isNotEmpty()) JagoGoldDark else MaterialTheme.colorScheme.onSurfaceVariant,
-                  onClick = { showAccessApprovalDialog = true },
+                  title = "Email Warga",
+                  value = "$activeRegisteredAccounts Aktif",
+                  highlightBg = JagoGoldSoft,
+                  highlightFg = JagoGoldDark,
+                  onClick = { showRegistrationsDialog = true },
                   modifier = Modifier.weight(1f),
                 )
                 XeroQueueTile(
@@ -543,19 +571,31 @@ fun ReportsAccountTab(
                   icon = Icons.Default.VerifiedUser,
                   iconBg = JagoGoldSoft,
                   iconTint = JagoGoldDark,
-                  title = "Persetujuan Akses Warga",
+                  title = "Daftar Email & Rumah Terdaftar",
                   subtitle =
-                    if (pendingAccessRequests.isEmpty()) "Semua permintaan sudah diproses"
-                    else "${pendingAccessRequests.size} warga menunggu verifikasi rumah",
-                  badgeText = if (pendingAccessRequests.isNotEmpty()) "${pendingAccessRequests.size}" else null,
-                  onClick = { showAccessApprovalDialog = true },
-                  testTag = "manage_access_requests_button",
+                    if (totalRegisteredAccounts == 0) "Belum ada warga terdaftar · ketuk untuk tambah/kelola"
+                    else "$activeRegisteredAccounts aktif dari $totalRegisteredAccounts email · edit rumah, blokir, atau hapus",
+                  badgeText = if (totalRegisteredAccounts > 0) "$totalRegisteredAccounts" else null,
+                  onClick = { showRegistrationsDialog = true },
+                  testTag = "manage_registered_emails_button",
                 )
+                if (pendingAccessRequests.isNotEmpty()) {
+                  XeroAdminRowTile(
+                    icon = Icons.Default.VerifiedUser,
+                    iconBg = JagoGoldSoft,
+                    iconTint = JagoGoldDark,
+                    title = "Antrian Pengajuan Lama",
+                    subtitle = "${pendingAccessRequests.size} pengajuan lama menunggu diproses",
+                    badgeText = "${pendingAccessRequests.size}",
+                    onClick = { showAccessApprovalDialog = true },
+                    testTag = "manage_access_requests_button",
+                  )
+                }
                 XeroAdminRowTile(
                   icon = Icons.Default.NotificationsActive,
                   iconBg = Emerald100,
                   iconTint = Emerald900,
-                  title = "Notifikasi Persetujuan Warga",
+                  title = "Notifikasi Warga Masuk (ntfy & HP)",
                   subtitle =
                     buildString {
                       append(
@@ -867,7 +907,7 @@ fun ReportsAccountTab(
                     modifier = Modifier.size(18.dp),
                   )
                   Text(
-                    text = "Rumah ${sessionRole.houseId} terverifikasi dan terkunci ke email Google ini. Hubungi Bendahara jika pindah rumah atau ganti email.",
+                    text = "Rumah ${sessionRole.houseId} terdaftar dengan akun Google ini. Hubungi Bendahara jika pindah rumah atau ganti akses.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                   )
@@ -1267,6 +1307,17 @@ fun ReportsAccountTab(
     )
   }
 
+  if (showRegistrationsDialog && isBendahara) {
+    HouseRegistrationsDirectoryDialog(
+      registrations = allRegistrations,
+      ledgerConfig = ledgerConfig,
+      isMutating = isMutating,
+      onSaveRegistration = onSaveHouseRegistration,
+      onDeleteRegistration = onDeleteHouseRegistration,
+      onDismiss = { showRegistrationsDialog = false },
+    )
+  }
+
   if (showAccessApprovalDialog && isBendahara) {
     AccessRequestsManagementDialog(
       pendingRequests = pendingAccessRequests,
@@ -1499,7 +1550,7 @@ private fun AccessNotificationSettingsDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Notifikasi Persetujuan Warga") },
+    title = { Text("Notifikasi Warga Masuk") },
     text = {
       Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -1523,7 +1574,7 @@ private fun AccessNotificationSettingsDialog(
                 fontWeight = FontWeight.SemiBold,
               )
               Text(
-                text = "Cek pengajuan warga tiap ~15 menit walau aplikasi ditutup (gratis tanpa layanan tambahan).",
+                text = "Cek notifikasi warga tiap ~15 menit walau aplikasi ditutup (gratis tanpa layanan tambahan).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -1566,7 +1617,7 @@ private fun AccessNotificationSettingsDialog(
               fontWeight = FontWeight.SemiBold,
             )
             Text(
-              text = "Kirim push langsung ke aplikasi ntfy di HP Bendahara tepat saat warga mengajukan akses.",
+              text = "Kirim push langsung ke aplikasi ntfy di HP Bendahara tepat saat ada warga mendaftarkan rumah.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

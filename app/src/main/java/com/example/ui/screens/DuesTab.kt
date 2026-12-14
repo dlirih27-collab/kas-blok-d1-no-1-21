@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.BlokD1Directory
+import com.example.data.HouseRegistration
 import com.example.data.HouseTenantRecord
 import com.example.data.LedgerConfig
 import com.example.data.MonthlyTransactionsDoc
@@ -162,6 +163,8 @@ fun DuesTab(
   onUpdateSelfHousePhone: (houseId: String, newPhone: String, onDone: (Result<Unit>) -> Unit) -> Unit,
   onSyncDefaultDirectory: () -> Unit = {},
   monthDoc: MonthlyTransactionsDoc = MonthlyTransactionsDoc(),
+  myHouseRegistration: HouseRegistration? = null,
+  allRegistrations: List<HouseRegistration> = emptyList(),
 ) {
   val context = LocalContext.current
   val isBendahara = sessionRole is SessionRole.Bendahara
@@ -182,6 +185,10 @@ fun DuesTab(
   val historyByHouse =
     remember(tenantHistory) {
       tenantHistory.groupBy { it.houseId }
+    }
+  val registrationsByHouse =
+    remember(allRegistrations) {
+      allRegistrations.filter { it.isActive }.groupBy { it.houseId }
     }
 
   val filteredResidents =
@@ -633,7 +640,10 @@ fun DuesTab(
         val houseHistory = historyByHouse[houseId].orEmpty()
         val isMyHouse = myWargaHouseId == houseId
         val canSelfEdit =
-          !isBendahara && isMyHouse && ledgerConfig.canResidentEditHousePhone(houseId, currentUserId)
+          !isBendahara &&
+            isMyHouse &&
+            (ledgerConfig.canResidentEditHousePhone(houseId, currentUserId) ||
+              (myHouseRegistration?.isActive == true && myHouseRegistration.houseId == houseId))
 
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -744,9 +754,15 @@ fun DuesTab(
                   }
                 }
                 val ownerEmail = ledgerConfig.ownerEmailFor(houseId)
-                if (isBendahara && ownerEmail.isNotBlank()) {
+                val houseEmails = registrationsByHouse[houseId].orEmpty().map { it.email }.distinct()
+                val displayEmails =
+                  if (ownerEmail.isNotBlank() && ownerEmail !in houseEmails) houseEmails + ownerEmail
+                  else houseEmails
+                if (isBendahara && displayEmails.isNotEmpty()) {
                   Text(
-                    text = "Email terikat: $ownerEmail",
+                    text =
+                      if (displayEmails.size == 1) "Email terdaftar: ${displayEmails.first()}"
+                      else "${displayEmails.size} email terdaftar: ${displayEmails.joinToString(", ")}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -934,7 +950,10 @@ fun DuesTab(
     val houseHistory = historyByHouse[houseId].orEmpty()
     val isPaidSelected = yearSummary.isHousePaid(houseId, selectedMonth)
     val canSelfEdit =
-      !isBendahara && myWargaHouseId == houseId && ledgerConfig.canResidentEditHousePhone(houseId, currentUserId)
+      !isBendahara &&
+        myWargaHouseId == houseId &&
+        (ledgerConfig.canResidentEditHousePhone(houseId, currentUserId) ||
+          (myHouseRegistration?.isActive == true && myHouseRegistration.houseId == houseId))
 
     ModalBottomSheet(onDismissRequest = { detailHouseId = null }) {
       Column(

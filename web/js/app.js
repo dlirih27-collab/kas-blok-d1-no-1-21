@@ -16,17 +16,19 @@ import { icon } from "./icons.js";
 import {
   computeYearlyBalance,
   isUserAuthorizedTreasurer,
+  ownedHouseIdFor,
   paidHousesCountForMonth,
   TreasuryRepo,
   WebAuthService
 } from "./repository.js";
-import { exportTransactionsCsv, getFilteredSortedTransactions } from "./tables.js";
+import { combineHouseRegistrations, exportTransactionsCsv, getFilteredSortedTransactions } from "./tables.js";
 import {
   renderAccessApprovalModal,
   renderAnnouncementModal,
   renderConfirmModal,
   renderEditPaymentModal,
   renderHouseDetailModal,
+  renderHouseRegistrationFormModal,
   renderInstallAppModal,
   renderNotificationsModal,
   renderPeriodPickerModal,
@@ -63,6 +65,13 @@ const state = {
   tenantHistory: [],
   myAccessRequest: null,
   pendingAccessRequests: [],
+  myHouseRegistration: null,
+  blockedRegistration: null,
+  allRegistrations: [],
+  publicSummary: undefined,
+  regDirSearch: "",
+  regDirFilter: "ALL",
+  _lastSyncedPublicKey: "",
   notificationSettings: { ntfyEnabled: false, ntfyTopic: "", updatedBy: "" },
   sessionRole: null,
   selectedYear: Math.min(2030, Math.max(2024, now.getFullYear())),
@@ -111,6 +120,22 @@ const state = {
 
 let unsubs = [];
 let periodUnsubs = [];
+let publicSummaryUnsub = null;
+
+function stopPublicSummaryListener() {
+  if (publicSummaryUnsub) {
+    publicSummaryUnsub();
+    publicSummaryUnsub = null;
+  }
+}
+
+function startPublicSummaryListener() {
+  if (publicSummaryUnsub) return;
+  publicSummaryUnsub = TreasuryRepo.observePublicSummary((summary) => {
+    state.publicSummary = summary;
+    if (!state.user) render();
+  });
+}
 
 function clearAllUnsubs() {
   unsubs.forEach((u) => u && u());
@@ -332,7 +357,11 @@ function render() {
     return;
   }
 
-  if (state.accessStatus === "pending_approval") {
+  if (
+    state.accessStatus === "needs_house_selection" ||
+    state.accessStatus === "blocked" ||
+    state.accessStatus === "pending_approval"
+  ) {
     root.innerHTML = renderAccessRequestView(state);
     return;
   }
@@ -371,6 +400,17 @@ function subscribePeriodListeners() {
       state.selectedYear,
       (data) => {
         state.yearSummary = data;
+        if (
+          state.selectedYear === new Date().getFullYear() &&
+          isUserAuthorizedTreasurer(state.ledgerConfig, state.user?.uid, state.user?.email)
+        ) {
+          const bal = computeYearlyBalance(data);
+          const syncKey = `${state.selectedYear}:${bal}`;
+          if (state._lastSyncedPublicKey !== syncKey) {
+            state._lastSyncedPublicKey = syncKey;
+            TreasuryRepo.syncPublicSummary(state.selectedYear, bal).catch(() => {});
+          }
+        }
         render();
       },
       (err) => showToast(err.message, true)
@@ -417,6 +457,42 @@ function startLedgerListeners() {
   unsubs.forEach((u) => u && u());
   unsubs = [];
 
+  if (state.user?.uid) {
+    unsubs.push(
+      TreasuryRepo.observeMyHouseRegistration(state.user.uid, (reg) => {
+        state.myHouseRegistration = reg;
+        const isTreasurer = isUserAuthorizedTreasurer(
+          state.ledgerConfig,
+          state.user?.uid,
+          state.user?.email
+        );
+        if (!isTreasurer && reg?.status === "blocked") {
+          bootstrapUserSession(state.user);
+          return;
+        }
+        if (
+          !isTreasurer &&
+          state.sessionRole?.kind === "warga" &&
+          reg?.status === "active" &&
+          reg.houseId &&
+          reg.houseId !== state.sessionRole.houseId
+        ) {
+          const nextName =
+            state.ledgerConfig?.residents?.[reg.houseId] ||
+            reg.residentName ||
+            BlokD1Directory.defaultResidentMap[reg.houseId] ||
+            reg.houseId;
+          state.sessionRole = {
+            kind: "warga",
+            houseId: reg.houseId,
+            residentName: nextName
+          };
+        }
+        render();
+      })
+    );
+  }
+
   unsubs.push(
     TreasuryRepo.observeLedgerConfig(
       (cfg) => {
@@ -425,6 +501,12 @@ function startLedgerListeners() {
         if (isUserAuthorizedTreasurer(cfg, state.user?.uid, state.user?.email)) {
           if (!unsubs._pendingStarted) {
             unsubs._pendingStarted = true;
+            unsubs.push(
+              TreasuryRepo.observeAllHouseRegistrations((list) => {
+                state.allRegistrations = list;
+                render();
+              })
+            );
             unsubs.push(
               TreasuryRepo.observePendingAccessRequests((list) => {
                 state.pendingAccessRequests = list;
@@ -471,19 +553,24 @@ async function bootstrapUserSession(user) {
   state.sessionRole = null;
   state.ledgerConfig = null;
   state.yearTransactions = null;
+  state.blockedRegistration = null;
+  state.allRegistrations = [];
   state.accessStatus = "loading";
   state.bootstrapError = null;
   render();
 
   try {
     const res = await TreasuryRepo.checkOrBootstrapLedgerAccess();
-    if (res.status === "pending_approval") {
-      state.accessStatus = "pending_approval";
+    if (res.status === "blocked") {
+      state.accessStatus = "blocked";
+      state.blockedRegistration = res.registration || null;
+      state.myHouseRegistration = res.registration || null;
       unsubs.push(
-        TreasuryRepo.observeMyAccessRequest(user.uid, async (req) => {
-          state.myAccessRequest = req;
-          if (req && req.status === "approved") {
-            await bootstrapUserSession(user);
+        TreasuryRepo.observeMyHouseRegistration(user.uid, (reg) => {
+          state.blockedRegistration = reg;
+          state.myHouseRegistration = reg;
+          if (!reg || reg.status === "active") {
+            bootstrapUserSession(user);
             return;
           }
           render();
@@ -493,28 +580,61 @@ async function bootstrapUserSession(user) {
       return;
     }
 
+    if (res.status === "needs_house_selection") {
+      state.accessStatus = "needs_house_selection";
+      state.myHouseRegistration = res.registration || null;
+      if (res.registration?.houseId && !state.reqHouseId) {
+        state.reqHouseId = res.registration.houseId;
+      }
+      if (res.registration?.residentName && state.reqName === null) {
+        state.reqName = res.registration.residentName;
+      }
+      render();
+      return;
+    }
+
     state.ledgerConfig = res.ledgerConfig;
+    state.myHouseRegistration = res.myRegistration || null;
+    state.blockedRegistration = null;
     state.accessStatus = "granted";
     startLedgerListeners();
 
+    const isTreasurer = isUserAuthorizedTreasurer(res.ledgerConfig, user.uid, user.email);
+    const activeRegHouse =
+      res.myRegistration?.status === "active" ? res.myRegistration.houseId : null;
+    const resolvedHouseId = activeRegHouse || ownedHouseIdFor(res.ledgerConfig, user.uid);
+
     const saved = await TreasuryRepo.getUserSessionProfile();
     if (saved) {
-      if (
-        saved.selectedRole === "bendahara" &&
-        isUserAuthorizedTreasurer(res.ledgerConfig, user.uid, user.email)
-      ) {
+      if (saved.selectedRole === "bendahara" && isTreasurer) {
         state.sessionRole = { kind: "bendahara" };
-      } else if (saved.selectedRole === "warga" && saved.selectedHouseId) {
-        const resName =
-          res.ledgerConfig.residents?.[saved.selectedHouseId] ||
-          BlokD1Directory.defaultResidentMap[saved.selectedHouseId] ||
-          saved.selectedHouseId;
-        state.sessionRole = {
-          kind: "warga",
-          houseId: saved.selectedHouseId,
-          residentName: resName
-        };
+      } else if (saved.selectedRole === "warga" && (resolvedHouseId || saved.selectedHouseId)) {
+        const targetHouseId = isTreasurer ? saved.selectedHouseId || resolvedHouseId : resolvedHouseId;
+        if (targetHouseId) {
+          const resName =
+            res.ledgerConfig.residents?.[targetHouseId] ||
+            res.myRegistration?.residentName ||
+            BlokD1Directory.defaultResidentMap[targetHouseId] ||
+            targetHouseId;
+          state.sessionRole = {
+            kind: "warga",
+            houseId: targetHouseId,
+            residentName: resName
+          };
+        }
       }
+    } else if (!isTreasurer && resolvedHouseId) {
+      const resName =
+        res.ledgerConfig.residents?.[resolvedHouseId] ||
+        res.myRegistration?.residentName ||
+        BlokD1Directory.defaultResidentMap[resolvedHouseId] ||
+        resolvedHouseId;
+      state.sessionRole = {
+        kind: "warga",
+        houseId: resolvedHouseId,
+        residentName: resName
+      };
+      TreasuryRepo.saveUserSessionProfile("warga", resolvedHouseId).catch(() => {});
     }
     render();
   } catch (err) {
@@ -1173,7 +1293,9 @@ document.addEventListener("click", async (e) => {
             selectedYear: state.selectedYear,
             selectedMonth: state.selectedMonth,
             isBendahara: isTreasurerSessionActive(),
-            currentUserId: state.user?.uid
+            currentUserId: state.user?.uid,
+            myHouseRegistration: state.myHouseRegistration,
+            allRegistrations: state.allRegistrations
           })
         );
       }
@@ -1243,7 +1365,9 @@ document.addEventListener("click", async (e) => {
             selectedYear: state.selectedYear,
             selectedMonth: state.selectedMonth,
             isBendahara: true,
-            currentUserId: state.user?.uid
+            currentUserId: state.user?.uid,
+            myHouseRegistration: state.myHouseRegistration,
+            allRegistrations: state.allRegistrations
           })
         );
       }
@@ -1261,7 +1385,9 @@ document.addEventListener("click", async (e) => {
           selectedYear: state.selectedYear,
           selectedMonth: state.selectedMonth,
           isBendahara: isTreasurerSessionActive(),
-          currentUserId: state.user?.uid
+          currentUserId: state.user?.uid,
+          myHouseRegistration: state.myHouseRegistration,
+          allRegistrations: state.allRegistrations
         })
       );
       return;
@@ -1429,6 +1555,82 @@ document.addEventListener("click", async (e) => {
       return;
     }
 
+    if (action === "reg-dir-filter") {
+      state.regDirFilter = target.dataset.filter || "ALL";
+      render();
+      return;
+    }
+
+    if (action === "open-add-reg") {
+      if (!isTreasurerSessionActive()) return;
+      openModal(renderHouseRegistrationFormModal({ existing: null }));
+      return;
+    }
+
+    if (action === "edit-reg") {
+      if (!isTreasurerSessionActive()) return;
+      const regId = target.dataset.regid;
+      const combined = combineHouseRegistrations(state.ledgerConfig, state.allRegistrations);
+      const reg = combined.find((r) => (r.docId || r.id) === regId);
+      if (reg) openModal(renderHouseRegistrationFormModal({ existing: reg }));
+      return;
+    }
+
+    if (action === "toggle-reg-status") {
+      if (!isTreasurerSessionActive()) return;
+      const regId = target.dataset.regid;
+      const combined = combineHouseRegistrations(state.ledgerConfig, state.allRegistrations);
+      const reg = combined.find((r) => (r.docId || r.id) === regId);
+      if (!reg) return;
+      const nextStatus = reg.status === "blocked" ? "active" : "blocked";
+      await TreasuryRepo.saveHouseRegistrationByTreasurer({
+        docId: reg.docId || reg.id,
+        userId: reg.userId,
+        email: reg.email,
+        houseId: reg.houseId,
+        residentName: reg.residentName,
+        status: nextStatus,
+        note: reg.note || ""
+      });
+      showToast(
+        nextStatus === "blocked"
+          ? `Akun ${reg.email} diblokir.`
+          : `Akun ${reg.email} diaktifkan kembali.`
+      );
+      return;
+    }
+
+    if (action === "confirm-del-reg") {
+      if (!isTreasurerSessionActive()) return;
+      const regId = target.dataset.regid;
+      const combined = combineHouseRegistrations(state.ledgerConfig, state.allRegistrations);
+      const reg = combined.find((r) => (r.docId || r.id) === regId);
+      if (!reg) return;
+      openModal(
+        renderConfirmModal({
+          title: "Hapus Akun Warga Terdaftar?",
+          message: `Hapus ${reg.email} (${reg.houseId}) dari daftar? Warga terkait harus memilih nomor rumah lagi bila masuk ulang.`,
+          confirmLabel: "Ya, Hapus",
+          confirmAction: "del-reg-confirmed",
+          dataAttrs: `data-regid="${escapeHtml(regId)}"`
+        })
+      );
+      return;
+    }
+
+    if (action === "del-reg-confirmed") {
+      if (!isTreasurerSessionActive()) return;
+      const regId = target.dataset.regid;
+      const combined = combineHouseRegistrations(state.ledgerConfig, state.allRegistrations);
+      const reg = combined.find((r) => (r.docId || r.id) === regId);
+      if (reg) {
+        await TreasuryRepo.deleteHouseRegistrationByTreasurer(reg);
+      }
+      closeModal();
+      showToast("Data akun terdaftar berhasil dihapus.");
+      return;
+    }
+
     if (action === "fetch-prev-balance") {
       if (!isTreasurerSessionActive()) return;
       const prev = await TreasuryRepo.fetchPreviousYearEndingBalance(state.selectedYear);
@@ -1447,7 +1649,13 @@ document.addEventListener("click", async (e) => {
 // Live search inputs preserving cursor position
 document.addEventListener("input", (e) => {
   const id = e.target.id;
-  if (id === "duesSearchInput" || id === "txSearchInput" || id === "loginSearchInput" || id === "resSearchInput") {
+  if (
+    id === "duesSearchInput" ||
+    id === "txSearchInput" ||
+    id === "loginSearchInput" ||
+    id === "resSearchInput" ||
+    id === "regDirSearchInput"
+  ) {
     const pos = e.target.selectionStart;
     if (id === "duesSearchInput") state.duesSearch = e.target.value;
     else if (id === "txSearchInput") {
@@ -1456,6 +1664,8 @@ document.addEventListener("input", (e) => {
     } else if (id === "resSearchInput") {
       state.resSearch = e.target.value;
       state.resPage = 1;
+    } else if (id === "regDirSearchInput") {
+      state.regDirSearch = e.target.value;
     } else if (id === "loginSearchInput") {
       state.loginSearch = e.target.value;
     }
@@ -1506,9 +1716,32 @@ document.addEventListener("submit", async (e) => {
 
   try {
     if (form.id === "accessRequestForm") {
-      await TreasuryRepo.submitAccessRequest(state.reqHouseId, fd.get("residentName"));
-      state.editingAccessRequest = false;
-      showToast("Permintaan akses berhasil dikirim ke Bendahara!");
+      state.mutating = true;
+      render();
+      try {
+        await TreasuryRepo.registerMyHouse(state.reqHouseId, fd.get("residentName"));
+        showToast("Rumah berhasil disimpan! Membuka kas Blok D1...");
+        await bootstrapUserSession(state.user);
+      } finally {
+        state.mutating = false;
+        render();
+      }
+      return;
+    }
+
+    if (form.id === "houseRegForm") {
+      if (!isTreasurerSessionActive()) return;
+      await TreasuryRepo.saveHouseRegistrationByTreasurer({
+        docId: fd.get("docId"),
+        userId: fd.get("userId"),
+        email: fd.get("email"),
+        houseId: fd.get("houseId"),
+        residentName: fd.get("residentName"),
+        status: fd.get("status"),
+        note: fd.get("note")
+      });
+      closeModal();
+      showToast("Data email & rumah warga berhasil disimpan.");
       return;
     }
 
@@ -1796,16 +2029,21 @@ WebAuthService.checkRedirect();
 WebAuthService.observeAuth((user) => {
   state.user = user || null;
   if (user) {
+    stopPublicSummaryListener();
     bootstrapUserSession(user);
   } else {
     clearAllUnsubs();
     document.title = BASE_DOC_TITLE;
     clearSeenPendingIds();
     state.pendingAccessRequests = [];
+    state.myHouseRegistration = null;
+    state.blockedRegistration = null;
+    state.allRegistrations = [];
     state.notificationSettings = { ntfyEnabled: false, ntfyTopic: "", updatedBy: "" };
     state.sessionRole = null;
     state.ledgerConfig = null;
     state.yearTransactions = null;
+    startPublicSummaryListener();
     render();
   }
 });

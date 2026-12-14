@@ -184,8 +184,12 @@ sealed interface UiState<out T> {
 }
 
 sealed interface AccessCheckResult {
-  data class Granted(val ledgerConfig: LedgerConfig) : AccessCheckResult
-  data object PendingApproval : AccessCheckResult
+  data class Granted(
+    val ledgerConfig: LedgerConfig,
+    val myRegistration: HouseRegistration? = null,
+  ) : AccessCheckResult
+  data class NeedsHouseSelection(val prefillName: String = "") : AccessCheckResult
+  data class Blocked(val registration: HouseRegistration) : AccessCheckResult
 }
 
 data class PaymentInfo(
@@ -546,6 +550,41 @@ data class AccessRequest(
   val isPending: Boolean get() = status == "pending"
   val isApproved: Boolean get() = status == "approved"
   val isRejected: Boolean get() = status == "rejected"
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PublicTreasurySummary(
+  @DocumentId val docId: String = "",
+  val currentBalance: Long = 0L,
+  val currentYear: Long = 2026L,
+  val updatedBy: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class HouseRegistration(
+  @DocumentId val docId: String = "",
+  val userId: String = "",
+  val email: String = "",
+  val residentName: String = "",
+  val houseId: String = "",
+  val status: String = "active",
+  val note: String = "",
+  val updatedBy: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  val effectiveId: String
+    get() = docId.ifBlank { userId }
+
+  val isActive: Boolean
+    get() = status == "active"
+
+  val isBlocked: Boolean
+    get() = status == "blocked"
 }
 
 object PinSecurity {

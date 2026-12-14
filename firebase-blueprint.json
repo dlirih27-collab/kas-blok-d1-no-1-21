@@ -204,6 +204,50 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "HouseRegistration": {
+      "title": "HouseRegistration",
+      "description": "Instant resident Google account to Blok D1 house mapping allowing multiple family accounts per house, fully editable and blockable by Bendahara.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Resident Firebase Auth UID or treasurer-created ID." },
+        "email": { "type": "string", "description": "Verified Google email address." },
+        "residentName": { "type": "string", "description": "Display name entered by resident or edited by Bendahara." },
+        "houseId": { "type": "string", "description": "Blok D1 house ID (D1-01..D1-21)." },
+        "status": { "type": "string", "enum": ["active", "blocked"], "description": "Access state managed by Bendahara." },
+        "note": { "type": "string", "description": "Optional Bendahara note." },
+        "updatedBy": { "type": "string", "description": "UID of the user or Bendahara who last updated this record." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": [
+        "userId",
+        "email",
+        "residentName",
+        "houseId",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicTreasurySummary": {
+      "title": "PublicTreasurySummary",
+      "description": "Public cash balance snapshot displayed on the login screen without exposing transaction details or resident data.",
+      "type": "object",
+      "properties": {
+        "currentBalance": { "type": "integer", "description": "Current Blok D1 cash balance in IDR." },
+        "currentYear": { "type": "integer", "description": "Active treasury year." },
+        "updatedBy": { "type": "string", "description": "UID of the Bendahara who synced this balance." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": [
+        "currentBalance",
+        "currentYear",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -237,7 +281,15 @@
     },
     "/accessRequests/{userId}": {
       "schema": { "$ref": "#/entities/AccessRequest" },
-      "description": "Pending and reviewed resident house-binding requests waiting for Bendahara approval."
+      "description": "Legacy resident house-binding requests."
+    },
+    "/houseRegistrations/{userId}": {
+      "schema": { "$ref": "#/entities/HouseRegistration" },
+      "description": "Registered resident emails and house numbers editable by Bendahara."
+    },
+    "/appMeta/publicSummary": {
+      "schema": { "$ref": "#/entities/PublicTreasurySummary" },
+      "description": "Public current cash balance summary displayed on the login page."
     }
   }
 }

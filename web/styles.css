@@ -354,6 +354,56 @@ button, input, select, textarea { font-family: inherit; }
 .auth-logo { width: 58px; height: 58px; border-radius: 14px; object-fit: cover; border: 1px solid var(--border); background: #fff; flex-shrink: 0; }
 .auth-title { margin: 0; font-size: 1.3rem; font-weight: 700; letter-spacing: -0.02em; }
 .auth-subtitle { margin: 4px 0 0; font-size: 0.83rem; color: var(--text-muted); }
+.auth-balance-card {
+  background: linear-gradient(135deg, #064E3B 0%, #0F3D3E 60%, #0F254A 100%);
+  color: #FFFFFF;
+  border-radius: 14px;
+  padding: 18px 18px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 10px 24px rgba(6, 78, 59, 0.22);
+}
+.auth-balance-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.auth-balance-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(236, 253, 245, 0.88);
+}
+.auth-balance-year {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ECFDF5;
+}
+.auth-balance-value {
+  font-size: 1.85rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: #FFFFFF;
+}
+.auth-balance-prompt {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 2px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ECFDF5;
+  font-size: 0.79rem;
+  line-height: 1.4;
+}
+.auth-balance-prompt svg { flex-shrink: 0; margin-top: 2px; }
 .auth-features { display: flex; flex-direction: column; gap: 10px; }
 .auth-feature-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-muted); }
 .auth-install-box {

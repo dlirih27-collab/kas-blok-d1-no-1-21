@@ -63,18 +63,44 @@ class TreasuryRepository(
 
   private fun accessRequestRef(uid: String) = accessRequestsCollection().document(uid)
 
+  private fun houseRegistrationsCollection() = db.collection("houseRegistrations")
+
+  private fun houseRegistrationRef(regId: String) = houseRegistrationsCollection().document(regId)
+
   private fun notificationMetaRef() = db.collection("appMeta").document("notifications")
+
+  private fun publicSummaryMetaRef() = db.collection("appMeta").document("publicSummary")
 
   suspend fun checkOrBootstrapLedgerAccess(): Result<AccessCheckResult> {
     val path = ledgerRef.path
     return try {
       val uid = requireUserId()
+      val myReg =
+        runCatching {
+            val regSnap = houseRegistrationRef(uid).get().await()
+            if (!regSnap.exists()) null
+            else
+              regSnap.toObject(
+                HouseRegistration::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+              )
+          }
+          .getOrNull()
+
       val existingSnapshot =
         try {
           ledgerRef.get().await()
         } catch (e: FirebaseFirestoreException) {
           if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-            return Result.success(AccessCheckResult.PendingApproval)
+            return if (myReg?.isBlocked == true) {
+              Result.success(AccessCheckResult.Blocked(myReg))
+            } else {
+              Result.success(
+                AccessCheckResult.NeedsHouseSelection(
+                  prefillName = myReg?.residentName.orEmpty()
+                )
+              )
+            }
           } else {
             throw e
           }
@@ -105,20 +131,356 @@ class TreasuryRepository(
             LedgerConfig::class.java,
             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
           ) ?: LedgerConfig()
-        Result.success(AccessCheckResult.Granted(parsed))
+        Result.success(AccessCheckResult.Granted(parsed, myReg))
       } else {
         val parsed =
           existingSnapshot.toObject(
             LedgerConfig::class.java,
             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
           ) ?: LedgerConfig()
-        Result.success(AccessCheckResult.Granted(parsed))
+        val isTreasurer = parsed.isUserAuthorizedTreasurer(uid, auth.currentUser?.email)
+        if (!isTreasurer) {
+          if (myReg?.isBlocked == true) {
+            return Result.success(AccessCheckResult.Blocked(myReg))
+          }
+          val hasActiveReg = myReg?.isActive == true && myReg.houseId in BlokD1Directory.houseIds
+          val legacyOwnedHouse = parsed.ownedHouseIdFor(uid)
+          if (!hasActiveReg && legacyOwnedHouse == null) {
+            return Result.success(AccessCheckResult.NeedsHouseSelection())
+          }
+        }
+        Result.success(AccessCheckResult.Granted(parsed, myReg))
       }
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.GET, path)
       Result.failure(e)
+    }
+  }
+
+  fun observeMyHouseRegistration(): Flow<HouseRegistration?> = flow {
+    val uid = requireUserId()
+    val ref = houseRegistrationRef(uid)
+    emitAll(
+      ref
+        .snapshots()
+        .map { snapshot ->
+          if (!snapshot.exists()) null
+          else
+            snapshot.toObject(
+              HouseRegistration::class.java,
+              DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            )
+        }
+        .catch { error ->
+          val root = unwrapFirestoreError(error) ?: throw error
+          if (auth.currentUser?.uid == uid) {
+            handleFirestoreError(root, OperationType.GET, ref.path)
+          }
+          emit(null)
+        }
+    )
+  }
+
+  fun observeAllHouseRegistrations(): Flow<List<HouseRegistration>> = flow {
+    val uid = requireUserId()
+    val col = houseRegistrationsCollection()
+    emitAll(
+      col
+        .snapshots()
+        .map { query ->
+          query.documents
+            .mapNotNull { doc ->
+              doc.toObject(
+                HouseRegistration::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+              )
+            }
+            .sortedWith(
+              compareBy<HouseRegistration> { it.houseId }
+                .thenBy { it.status != "active" }
+                .thenBy { it.residentName.lowercase() }
+                .thenBy { it.email.lowercase() }
+            )
+        }
+        .catch { error ->
+          val root = unwrapFirestoreError(error) ?: throw error
+          if (auth.currentUser?.uid == uid) {
+            handleFirestoreError(root, OperationType.LIST, col.path)
+          }
+          throw error
+        }
+    )
+  }
+
+  suspend fun registerMyHouse(houseId: String, residentName: String): Result<Unit> {
+    val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Belum login Google."))
+    val ref = houseRegistrationRef(uid)
+    return try {
+      val email =
+        auth.currentUser?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+          ?: throw IllegalStateException("Email Google terverifikasi tidak ditemukan.")
+      require(houseId in BlokD1Directory.houseIds) { "Nomor rumah tidak valid." }
+      val cleanName = residentName.trim().take(40)
+      require(cleanName.length in 2..40) { "Nama penghuni minimal 2 karakter." }
+
+      val existingSnap = ref.get().await()
+      if (existingSnap.exists() && existingSnap.getString("status") == "blocked") {
+        return Result.failure(
+          IllegalStateException(
+            "Akun email Anda diblokir oleh Bendahara. Hubungi Bendahara untuk membuka kembali akses."
+          )
+        )
+      }
+
+      val createdAt = existingSnap.getTimestamp("createdAt")
+      val existingNote = if (existingSnap.exists()) existingSnap.getString("note").orEmpty() else ""
+
+      ref
+        .set(
+          mapOf(
+            "userId" to uid,
+            "email" to email,
+            "residentName" to cleanName,
+            "houseId" to houseId,
+            "status" to "active",
+            "note" to existingNote,
+            "updatedBy" to uid,
+            "createdAt" to (createdAt ?: FieldValue.serverTimestamp()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+
+      runCatching { saveUserSessionProfile("warga", houseId) }
+      runCatching {
+        val notifCfg = fetchNotificationSettingsOnce()
+        if (notifCfg.ntfyEnabled && AccessRequestNotifier.isValidNtfyTopic(notifCfg.ntfyTopic)) {
+          AccessRequestNotifier.sendRegistrationNtfyNotification(
+            topicInput = notifCfg.ntfyTopic,
+            houseId = houseId,
+            residentName = cleanName,
+            email = email,
+          )
+        }
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, ref.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun saveHouseRegistrationByTreasurer(
+    docId: String?,
+    email: String,
+    houseId: String,
+    residentName: String,
+    status: String,
+    note: String,
+  ): Result<Unit> {
+    val targetId =
+      docId?.trim()?.takeIf { it.isNotBlank() }
+        ?: "manual_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+    val ref = houseRegistrationRef(targetId)
+    return try {
+      val treasurerUid = requireUserId()
+      val cleanEmail = email.trim().lowercase().take(160)
+      require(cleanEmail.length in 3..160 && cleanEmail.contains("@") && cleanEmail.contains(".")) {
+        "Format email Google tidak valid."
+      }
+      require(houseId in BlokD1Directory.houseIds) { "Nomor rumah tidak valid." }
+      val cleanName = residentName.trim().take(40)
+      require(cleanName.length in 2..40) { "Nama penghuni harus 2–40 karakter." }
+      val cleanStatus = if (status == "blocked") "blocked" else "active"
+      val cleanNote = note.trim().take(200)
+
+      val existingSnap = ref.get().await()
+      val createdAt = existingSnap.getTimestamp("createdAt")
+      val effectiveUserId =
+        if (existingSnap.exists()) {
+          existingSnap.getString("userId")?.takeIf { it.isNotBlank() } ?: targetId
+        } else {
+          targetId
+        }
+
+      ref
+        .set(
+          mapOf(
+            "userId" to effectiveUserId,
+            "email" to cleanEmail,
+            "residentName" to cleanName,
+            "houseId" to houseId,
+            "status" to cleanStatus,
+            "note" to cleanNote,
+            "updatedBy" to treasurerUid,
+            "createdAt" to (createdAt ?: FieldValue.serverTimestamp()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+
+      // Keep legacy ledger houseOwnerUids aligned if this userId was bound in legacy map
+      runCatching {
+        val ledgerSnap = ledgerRef.get().await()
+        if (ledgerSnap.exists()) {
+          val currentOwners = parseStringMap(ledgerSnap.get("houseOwnerUids")).toMutableMap()
+          val currentOwnerEmails = parseStringMap(ledgerSnap.get("houseOwnerEmails")).toMutableMap()
+          val treasurerOwner = ledgerSnap.getString("treasurerUid").orEmpty()
+          val backupUids =
+            (ledgerSnap.get("backupTreasurerUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+          val currentMembers =
+            (ledgerSnap.get("memberUids") as? List<*>)?.filterIsInstance<String>()?.toMutableSet()
+              ?: mutableSetOf()
+          val oldHouse = currentOwners.entries.firstOrNull { it.value == effectiveUserId }?.key
+          var changed = false
+
+          if (oldHouse != null && (cleanStatus == "blocked" || oldHouse != houseId)) {
+            currentOwners.remove(oldHouse)
+            currentOwnerEmails.remove(oldHouse)
+            changed = true
+          }
+          if (cleanStatus == "blocked" &&
+            effectiveUserId != treasurerOwner &&
+            effectiveUserId !in backupUids &&
+            effectiveUserId !in currentOwners.values &&
+            currentMembers.remove(effectiveUserId)
+          ) {
+            changed = true
+          }
+          if (changed) {
+            ledgerRef
+              .update(
+                mapOf(
+                  "houseOwnerUids" to currentOwners,
+                  "houseOwnerEmails" to currentOwnerEmails,
+                  "memberUids" to currentMembers.toList(),
+                  "updatedAt" to FieldValue.serverTimestamp(),
+                )
+              )
+              .await()
+          }
+        }
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, ref.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun deleteHouseRegistrationByTreasurer(reg: HouseRegistration): Result<Unit> {
+    val targetId = reg.effectiveId.trim()
+    val ref = houseRegistrationRef(targetId)
+    return try {
+      requireUserId()
+      require(targetId.isNotBlank()) { "ID pendaftaran tidak valid." }
+      val snap = ref.get().await()
+      if (snap.exists()) {
+        ref.delete().await()
+      }
+      val uidToClean = reg.userId.ifBlank { targetId }
+      runCatching {
+        val ledgerSnap = ledgerRef.get().await()
+        if (ledgerSnap.exists()) {
+          val currentOwners = parseStringMap(ledgerSnap.get("houseOwnerUids")).toMutableMap()
+          val currentOwnerEmails = parseStringMap(ledgerSnap.get("houseOwnerEmails")).toMutableMap()
+          val treasurerOwner = ledgerSnap.getString("treasurerUid").orEmpty()
+          val backupUids =
+            (ledgerSnap.get("backupTreasurerUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+          val currentMembers =
+            (ledgerSnap.get("memberUids") as? List<*>)?.filterIsInstance<String>()?.toMutableSet()
+              ?: mutableSetOf()
+          val matchingHouses =
+            currentOwners.entries.filter { it.value == uidToClean }.map { it.key }
+          var changed = false
+          matchingHouses.forEach { houseKey ->
+            currentOwners.remove(houseKey)
+            currentOwnerEmails.remove(houseKey)
+            changed = true
+          }
+          if (uidToClean != treasurerOwner &&
+            uidToClean !in backupUids &&
+            uidToClean !in currentOwners.values &&
+            currentMembers.remove(uidToClean)
+          ) {
+            changed = true
+          }
+          if (changed) {
+            ledgerRef
+              .update(
+                mapOf(
+                  "houseOwnerUids" to currentOwners,
+                  "houseOwnerEmails" to currentOwnerEmails,
+                  "memberUids" to currentMembers.toList(),
+                  "updatedAt" to FieldValue.serverTimestamp(),
+                )
+              )
+              .await()
+          }
+        }
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, ref.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun syncPublicSummary(year: Int, currentBalance: Long): Result<Unit> {
+    val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+    val ref = publicSummaryMetaRef()
+    return try {
+      val clampedYear = year.coerceIn(2020, 2100)
+      val clampedBalance = currentBalance.coerceIn(-1_000_000_000L, 100_000_000_000L)
+      val existing = ref.get().await()
+      if (existing.exists()) {
+        val existingBalance = existing.getLong("currentBalance")
+        val existingYear = existing.getLong("currentYear")?.toInt()
+        if (existingBalance == clampedBalance && existingYear == clampedYear) {
+          return Result.success(Unit)
+        }
+      }
+      val createdAt = existing.getTimestamp("createdAt")
+      ref
+        .set(
+          mapOf(
+            "currentBalance" to clampedBalance,
+            "currentYear" to clampedYear.toLong(),
+            "updatedBy" to uid,
+            "createdAt" to (createdAt ?: FieldValue.serverTimestamp()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      // Best-effort cache sync only
+      Result.success(Unit)
+    }
+  }
+
+  private suspend fun bestEffortSyncPublicSummaryForYear(year: Int) {
+    runCatching {
+      val currentCalYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+      val existingPublic = publicSummaryMetaRef().get().await()
+      val existingPublicYear = existingPublic.getLong("currentYear")?.toInt()
+      if (year == currentCalYear || !existingPublic.exists() || existingPublicYear == year) {
+        val ySnap = yearRef(year).get().await()
+        if (ySnap.exists()) {
+          val parsed = parseYearlySummary(ySnap, year)
+          syncPublicSummary(year, parsed.currentBalance)
+        }
+      }
     }
   }
 
@@ -881,6 +1243,7 @@ class TreasuryRepository(
         }
         .await()
 
+      bestEffortSyncPublicSummaryForYear(year)
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -1018,6 +1381,7 @@ class TreasuryRepository(
           tx.set(mRef, monthPayload)
         }
         .await()
+      bestEffortSyncPublicSummaryForYear(year)
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -1140,6 +1504,7 @@ class TreasuryRepository(
           tx.set(mRef, monthPayload)
         }
         .await()
+      bestEffortSyncPublicSummaryForYear(year)
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -1198,6 +1563,7 @@ class TreasuryRepository(
           )
         }
         .await()
+      bestEffortSyncPublicSummaryForYear(year)
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -1314,6 +1680,11 @@ class TreasuryRepository(
         accessRequestRef(uid).delete().await()
       } catch (_: Exception) {
         // Ignore if access request doc does not exist
+      }
+      try {
+        houseRegistrationRef(uid).delete().await()
+      } catch (_: Exception) {
+        // Ignore if house registration doc does not exist
       }
       val user = auth.currentUser
       if (user != null) {
@@ -1698,9 +2069,16 @@ class TreasuryRepository(
       val snap = ledgerRef.get().await()
       val currentOwners = parseStringMap(snap.get("houseOwnerUids"))
       val existingOwner = currentOwners[houseId].orEmpty()
-      if (existingOwner.isBlank() || existingOwner != uid) {
+      val regSnap = runCatching { houseRegistrationRef(uid).get().await() }.getOrNull()
+      val isActiveRegistered =
+        regSnap != null &&
+          regSnap.exists() &&
+          regSnap.getString("status") == "active" &&
+          regSnap.getString("houseId") == houseId
+      val isLegacyOwner = existingOwner.isNotBlank() && existingOwner == uid
+      if (!isActiveRegistered && !isLegacyOwner) {
         throw IllegalStateException(
-          "Hanya pemilik email rumah $houseId yang telah disetujui Bendahara yang dapat mengubah nomor HP ini."
+          "Hanya penghuni yang terdaftar di rumah $houseId yang dapat mengubah nomor HP ini."
         )
       }
 
@@ -2079,6 +2457,14 @@ class TreasuryRepository(
         val batch = db.batch()
         chunk.forEach { op -> batch.op() }
         batch.commit().await()
+      }
+
+      if (!bundle.contactsOnly && bundle.years.isNotEmpty()) {
+        val currentCalYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val syncYear =
+          bundle.years.firstOrNull { it.year == currentCalYear }?.year
+            ?: bundle.years.last().year
+        bestEffortSyncPublicSummaryForYear(syncYear)
       }
 
       Result.success(Unit)

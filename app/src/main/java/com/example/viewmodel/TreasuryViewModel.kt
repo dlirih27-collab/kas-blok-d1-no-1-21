@@ -15,6 +15,7 @@ import com.example.data.CashTransaction
 import com.example.data.GithubReleaseCheckResult
 import com.example.data.GithubReleaseChecker
 import com.example.data.GithubReleaseInfo
+import com.example.data.HouseRegistration
 import com.example.data.HouseTenantRecord
 import com.example.data.LedgerConfig
 import com.example.data.MigrationUiState
@@ -72,6 +73,9 @@ class TreasuryViewModel(
   private val _hasLedgerAccess = MutableStateFlow<Boolean?>(null)
   val hasLedgerAccess: StateFlow<Boolean?> = _hasLedgerAccess.asStateFlow()
 
+  private val _blockedRegistration = MutableStateFlow<HouseRegistration?>(null)
+  val blockedRegistration: StateFlow<HouseRegistration?> = _blockedRegistration.asStateFlow()
+
   private val _isBootstrapping = MutableStateFlow(true)
   val isBootstrapping: StateFlow<Boolean> = _isBootstrapping.asStateFlow()
 
@@ -94,6 +98,7 @@ class TreasuryViewModel(
 
   private val _isReady = MutableStateFlow(false)
   private var syncedVersionKey: String = ""
+  private var lastSyncedPublicSummaryKey: String = ""
   private var didAutoCheckUpdate = false
 
   private val _liveGithubRelease = MutableStateFlow<GithubReleaseInfo?>(null)
@@ -241,6 +246,27 @@ class TreasuryViewModel(
         initialValue = emptyList(),
       )
 
+  val myHouseRegistrationState: StateFlow<HouseRegistration?> =
+    _isReady
+      .flatMapLatest { ready ->
+        if (!ready) {
+          flowOf(null)
+        } else {
+          repository
+            .observeMyHouseRegistration()
+            .catch { error ->
+              val root = unwrapFirestoreError(error) ?: throw error
+              Log.w(TAG, "Error observing my house registration", root)
+              emit(null)
+            }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = null,
+      )
+
   val myAccessRequestState: StateFlow<AccessRequest?> =
     _hasLedgerAccess
       .flatMapLatest { granted ->
@@ -268,6 +294,30 @@ class TreasuryViewModel(
         state is UiState.Success && state.data.isUserAuthorizedTreasurer(currentUserId, currentUserEmail)
       }
       .distinctUntilChanged()
+
+  val allRegistrationsState: StateFlow<List<HouseRegistration>> =
+    combine(_isReady, _sessionRole, isAuthorizedTreasurerFlow) { ready, role, isTreasurer ->
+        ready && (role is SessionRole.Bendahara || isTreasurer)
+      }
+      .distinctUntilChanged()
+      .flatMapLatest { shouldListen ->
+        if (!shouldListen) {
+          flowOf(emptyList())
+        } else {
+          repository
+            .observeAllHouseRegistrations()
+            .catch { error ->
+              val root = unwrapFirestoreError(error) ?: throw error
+              Log.w(TAG, "Error observing house registrations", root)
+              emit(emptyList())
+            }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList(),
+      )
 
   val pendingAccessRequestsState: StateFlow<List<AccessRequest>> =
     combine(_isReady, _sessionRole, isAuthorizedTreasurerFlow) { ready, role, isTreasurer ->
@@ -323,6 +373,7 @@ class TreasuryViewModel(
     viewModelScope.launch {
       _isBootstrapping.value = true
       _bootstrapError.value = null
+      _blockedRegistration.value = null
       val checkRes = repository.checkOrBootstrapLedgerAccess()
       if (checkRes.isFailure) {
         _bootstrapError.value =
@@ -333,7 +384,15 @@ class TreasuryViewModel(
       }
 
       when (val result = checkRes.getOrNull()) {
-        is AccessCheckResult.PendingApproval -> {
+        is AccessCheckResult.NeedsHouseSelection -> {
+          _hasLedgerAccess.value = false
+          _isReady.value = false
+          _sessionRole.value = SessionRole.Unselected
+          _isBootstrapping.value = false
+          return@launch
+        }
+        is AccessCheckResult.Blocked -> {
+          _blockedRegistration.value = result.registration
           _hasLedgerAccess.value = false
           _isReady.value = false
           _sessionRole.value = SessionRole.Unselected
@@ -343,9 +402,13 @@ class TreasuryViewModel(
         is AccessCheckResult.Granted -> {
           val config = result.ledgerConfig
           val isTreasurer = config.isUserAuthorizedTreasurer(currentUserId, currentUserEmail)
-          val ownedHouseId = config.ownedHouseIdFor(currentUserId)
+          val activeReg =
+            result.myRegistration?.takeIf {
+              it.isActive && it.houseId in BlokD1Directory.houseIds
+            }
+          val resolvedResidentHouse = activeReg?.houseId ?: config.ownedHouseIdFor(currentUserId)
 
-          if (!isTreasurer && ownedHouseId == null) {
+          if (!isTreasurer && resolvedResidentHouse == null) {
             _hasLedgerAccess.value = false
             _isReady.value = false
             _sessionRole.value = SessionRole.Unselected
@@ -356,12 +419,13 @@ class TreasuryViewModel(
           _hasLedgerAccess.value = true
           _isReady.value = true
 
-          if (!isTreasurer && ownedHouseId != null) {
+          if (!isTreasurer && resolvedResidentHouse != null) {
             val name =
-              config.residents[ownedHouseId]
-                ?: BlokD1Directory.defaultResidentMap[ownedHouseId]
-                ?: ownedHouseId
-            _sessionRole.value = SessionRole.Warga(ownedHouseId, name)
+              config.residents[resolvedResidentHouse]
+                ?: activeReg?.residentName?.takeIf { it.isNotBlank() }
+                ?: BlokD1Directory.defaultResidentMap[resolvedResidentHouse]
+                ?: resolvedResidentHouse
+            _sessionRole.value = SessionRole.Warga(resolvedResidentHouse, name)
           } else {
             val savedProfile = repository.getUserSessionProfile()
             if (savedProfile?.selectedRole == "warga" &&
@@ -445,6 +509,88 @@ class TreasuryViewModel(
     }
   }
 
+  fun registerMyHouse(
+    houseId: String,
+    residentName: String,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.registerMyHouse(houseId, residentName)
+      _isMutating.value = false
+      if (res.isSuccess) {
+        _snackbarEvents.tryEmit("Terdaftar ke rumah $houseId. Selamat datang di Kas Blok D1!")
+        onDone(res)
+        bootstrap()
+      } else {
+        onDone(res)
+      }
+    }
+  }
+
+  fun saveHouseRegistrationByTreasurer(
+    docId: String?,
+    email: String,
+    houseId: String,
+    residentName: String,
+    status: String,
+    note: String,
+    onDone: (Result<Unit>) -> Unit,
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) {
+      onDone(Result.failure(IllegalStateException("Hanya Bendahara yang dapat mengedit daftar email & rumah.")))
+      return
+    }
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res =
+        repository.saveHouseRegistrationByTreasurer(
+          docId = docId,
+          email = email,
+          houseId = houseId,
+          residentName = residentName,
+          status = status,
+          note = note,
+        )
+      _isMutating.value = false
+      if (res.isSuccess) {
+        _snackbarEvents.tryEmit("Data email $email ($houseId) berhasil disimpan.")
+      }
+      onDone(res)
+    }
+  }
+
+  fun deleteHouseRegistrationByTreasurer(
+    reg: HouseRegistration,
+    onDone: (Result<Unit>) -> Unit = {},
+  ) {
+    if (_sessionRole.value !is SessionRole.Bendahara) {
+      onDone(Result.failure(IllegalStateException("Hanya Bendahara yang dapat menghapus data warga.")))
+      return
+    }
+    viewModelScope.launch {
+      _isMutating.value = true
+      val res = repository.deleteHouseRegistrationByTreasurer(reg)
+      _isMutating.value = false
+      if (res.isSuccess) {
+        _snackbarEvents.tryEmit("Pendaftaran ${reg.email} (${reg.houseId}) dihapus.")
+      }
+      onDone(res)
+    }
+  }
+
+  fun syncPublicSummaryIfNeeded(year: Int, balance: Long) {
+    if (_sessionRole.value !is SessionRole.Bendahara) return
+    val currentCalYear = Calendar.getInstance().get(Calendar.YEAR)
+    if (year != currentCalYear) return
+    val key = "$year:$balance"
+    if (lastSyncedPublicSummaryKey == key) return
+    lastSyncedPublicSummaryKey = key
+    viewModelScope.launch {
+      repository.syncPublicSummary(year, balance)
+    }
+  }
+
   fun rejectAccessRequest(
     request: AccessRequest,
     reason: String,
@@ -512,9 +658,16 @@ class TreasuryViewModel(
     }
   }
 
-  fun loginAsWarga(houseId: String, residentName: String, ledgerConfig: LedgerConfig) {
+  fun loginAsWarga(
+    houseId: String,
+    residentName: String,
+    ledgerConfig: LedgerConfig,
+    myRegistration: HouseRegistration? = null,
+  ) {
     val isTreasurer = ledgerConfig.isUserAuthorizedTreasurer(currentUserId, currentUserEmail)
-    val ownedHouse = ledgerConfig.ownedHouseIdFor(currentUserId)
+    val registeredHouse =
+      myRegistration?.takeIf { it.isActive && it.houseId in BlokD1Directory.houseIds }?.houseId
+    val ownedHouse = registeredHouse ?: ledgerConfig.ownedHouseIdFor(currentUserId)
     val allowedHouseId =
       when {
         isTreasurer -> houseId
